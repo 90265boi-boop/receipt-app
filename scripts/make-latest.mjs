@@ -1,11 +1,13 @@
 // 生成应用内更新用的 latest.json
-// 用法：node scripts/make-latest.mjs <version> <路径/到/ReceiptSim_x.y.z_universal.apk> "<更新说明>"
+// 用法：node scripts/make-latest.mjs <version> <apk 路径> "<更新说明>"|release-notes/<version>.md
 // 输出：release-out/latest.json（并把 APK 复制成规范文件名放进 release-out/）
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
 
-const [version, apkInput, notes = ""] = process.argv.slice(2);
+const [version, apkInput, notesArg = ""] = process.argv.slice(2);
+// 第三个参数既可以是直接写的说明文字，也可以是一个说明文件的路径（release-notes/x.y.z.md）
+const notes = notesArg && fs.existsSync(notesArg) ? fs.readFileSync(notesArg, "utf8") : notesArg;
 if (!version || !apkInput) {
   console.error("用法：node scripts/make-latest.mjs <version> <apk 路径> \"<更新说明>\"");
   process.exit(1);

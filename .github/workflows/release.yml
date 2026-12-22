@@ -82,10 +82,10 @@ jobs:
           VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           NOTES_FILE="release-notes/$VERSION.md"
-          if [ -f "$NOTES_FILE" ]; then NOTES=$(cat "$NOTES_FILE"); else NOTES="小票机 v$VERSION"; fi
+          if [ -f "$NOTES_FILE" ]; then NOTES_ARG="$NOTES_FILE"; else NOTES_ARG="小票机 v$VERSION"; fi
           node scripts/make-latest.mjs "$VERSION" \
             src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk \
-            "$NOTES"
+            "$NOTES_ARG"
 
       - name: Publish GitHub Release
         if: steps.signing.outputs.skip != 'true'
