@@ -1,0 +1,271 @@
+﻿<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#f2f0ea" />
+    <meta name="color-scheme" content="light" />
+    <title>小票机</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <div class="brand">
+          <h1>小票机</h1>
+          <p id="topMeta" class="top-meta"></p>
+        </div>
+        <div class="top-actions">
+          <button id="btnSettings" class="icon-btn" type="button" aria-label="设置与更新" title="设置与更新">
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M4 7h9M19 7h1M4 17h1M11 17h9" />
+              <circle cx="16" cy="7" r="2.2" />
+              <circle cx="8" cy="17" r="2.2" />
+            </svg>
+          </button>
+          <button id="btnNew" class="ghost-btn" type="button">新建一单</button>
+        </div>
+      </header>
+
+      <nav class="tabs" role="tablist" aria-label="视图">
+        <button id="tabEdit" class="tab" role="tab" aria-selected="true" aria-controls="paneEdit" type="button">
+          开单
+        </button>
+        <button id="tabPreview" class="tab" role="tab" aria-selected="false" aria-controls="panePreview" type="button">
+          小票预览
+        </button>
+      </nav>
+
+      <main class="workspace">
+        <!-- 录入 -->
+        <section id="paneEdit" class="pane pane-edit" role="tabpanel" aria-labelledby="tabEdit">
+          <section class="block" aria-labelledby="hItems">
+            <div class="block-head">
+              <h2 id="hItems">商品 <span id="itemCount" class="count">0 件</span></h2>
+              <button id="btnAdd" class="text-btn" type="button">
+                <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                添加商品
+              </button>
+            </div>
+            <ul id="itemList" class="item-list"></ul>
+            <div id="itemEmpty" class="empty" hidden>
+              <p>还没有商品</p>
+              <button id="btnAddEmpty" class="btn" type="button">添加第一件商品</button>
+            </div>
+          </section>
+
+          <section class="block" aria-labelledby="hPay">
+            <div class="block-head">
+              <h2 id="hPay">结算</h2>
+            </div>
+            <div class="field">
+              <label for="fDiscount">优惠金额（元）</label>
+              <div class="input-wrap money">
+                <span class="affix">¥</span>
+                <input id="fDiscount" data-field="discount" type="text" inputmode="decimal" autocomplete="off" placeholder="0.00" />
+              </div>
+            </div>
+            <fieldset class="field pay-method">
+              <legend>支付方式</legend>
+              <div class="chips" id="payChips">
+                <label class="chip"><input type="radio" name="pay" value="cash" /><span>现金</span></label>
+                <label class="chip"><input type="radio" name="pay" value="wechat" /><span>微信</span></label>
+                <label class="chip"><input type="radio" name="pay" value="alipay" /><span>支付宝</span></label>
+                <label class="chip"><input type="radio" name="pay" value="card" /><span>银行卡</span></label>
+              </div>
+            </fieldset>
+            <div id="cashFields" class="cash-fields">
+              <div class="field">
+                <label for="fCash">实收现金（元）</label>
+                <div class="input-wrap money">
+                  <span class="affix">¥</span>
+                  <input id="fCash" data-field="cashReceived" type="text" inputmode="decimal" autocomplete="off" />
+                </div>
+              </div>
+              <dl class="sum-list">
+                <div><dt>商品合计</dt><dd id="sumSubtotal">¥0.00</dd></div>
+                <div><dt>优惠</dt><dd id="sumDiscount">-¥0.00</dd></div>
+                <div class="sum-due"><dt>应收</dt><dd id="sumDue">¥0.00</dd></div>
+                <div><dt>找零</dt><dd id="sumChange">¥0.00</dd></div>
+                <div id="shortRow" hidden><dt>实收不足</dt><dd id="sumShort" class="warn">还差 ¥0.00</dd></div>
+              </dl>
+            </div>
+            <dl id="sumOther" class="sum-list" hidden>
+              <div><dt>商品合计</dt><dd id="sumSubtotal2">¥0.00</dd></div>
+              <div><dt>优惠</dt><dd id="sumDiscount2">-¥0.00</dd></div>
+              <div class="sum-due"><dt>应收</dt><dd id="sumDue2">¥0.00</dd></div>
+            </dl>
+          </section>
+
+          <section class="block" aria-labelledby="hInfo">
+            <div class="block-head">
+              <h2 id="hInfo">单据信息</h2>
+              <button id="btnInfoToggle" class="text-btn plain" type="button" aria-expanded="true" aria-controls="infoBody">
+                收起
+              </button>
+            </div>
+            <div id="infoBody" class="info-grid">
+              <div class="field span2">
+                <label for="fStore">店铺名称</label>
+                <input id="fStore" data-field="storeName" type="text" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="fBranch">分店 / 柜台</label>
+                <input id="fBranch" data-field="branch" type="text" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="fPhone">电话</label>
+                <input id="fPhone" data-field="phone" type="text" inputmode="tel" autocomplete="off" />
+              </div>
+              <div class="field span2">
+                <label for="fAddress">地址</label>
+                <input id="fAddress" data-field="address" type="text" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="fOrderNo">单号</label>
+                <input id="fOrderNo" data-field="orderNo" type="text" autocomplete="off" />
+              </div>
+              <div class="field">
+                <label for="fCashier">收银员</label>
+                <input id="fCashier" data-field="cashier" type="text" autocomplete="off" />
+              </div>
+              <div class="field span2">
+                <label for="fDatetime">时间</label>
+                <input id="fDatetime" data-field="datetime" type="datetime-local" step="1" />
+              </div>
+              <div class="field span2">
+                <label for="fNote">备注</label>
+                <input id="fNote" data-field="note" type="text" autocomplete="off" placeholder="选填，会打印在小票上" />
+              </div>
+              <div class="field span2">
+                <label for="fFooter">底部寄语</label>
+                <input id="fFooter" data-field="footer" type="text" autocomplete="off" />
+              </div>
+            </div>
+          </section>
+        </section>
+
+        <!-- 预览 -->
+        <section id="panePreview" class="pane pane-preview" role="tabpanel" aria-labelledby="tabPreview" hidden>
+          <div class="paper-stage">
+            <div class="paper">
+              <canvas id="receiptCanvas" aria-label="小票预览"></canvas>
+            </div>
+          </div>
+          <p class="preview-hint">按 80mm 热敏纸排版，所见即导出效果</p>
+          <div class="export-row">
+            <button id="btnPng" class="btn js-png" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" /></svg>
+              保存图片
+            </button>
+            <button id="btnPdf" class="btn primary js-pdf" type="button">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" /></svg>
+              导出 PDF
+            </button>
+          </div>
+        </section>
+      </main>
+
+      <footer class="bottombar">
+        <div id="barReview" class="bar-row">
+          <div class="bar-total">
+            <span class="bar-label">应收</span>
+            <strong id="barTotal">¥0.00</strong>
+            <span id="barSub" class="bar-sub">共 0 件</span>
+          </div>
+          <button id="btnReview" class="btn primary bar-go" type="button">看小票</button>
+        </div>
+        <div id="barExport" class="bar-row bar-export" hidden>
+          <button id="btnPngBar" class="btn js-png" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" /></svg>
+            保存图片
+          </button>
+          <button id="btnPdfBar" class="btn primary js-pdf" type="button">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m0 0-4-4m4 4 4-4M5 19h14" /></svg>
+            导出 PDF
+          </button>
+        </div>
+      </footer>
+
+      <!-- 商品编辑面板 -->
+      <div id="sheetBackdrop" class="backdrop" hidden></div>
+      <section id="itemSheet" class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle" hidden>
+        <header class="sheet-head">
+          <h2 id="sheetTitle">添加商品</h2>
+          <button id="sheetCancel" class="text-btn plain" type="button">取消</button>
+        </header>
+        <form id="itemForm" novalidate>
+          <div class="field">
+            <label for="fName">商品名称</label>
+            <input id="fName" type="text" autocomplete="off" enterkeyhint="next" placeholder="例如：拿铁咖啡（大杯）" />
+          </div>
+          <div class="row-2">
+            <div class="field">
+              <label for="fPrice">单价（元）</label>
+              <div class="input-wrap money">
+                <span class="affix">¥</span>
+                <input id="fPrice" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done" placeholder="0.00" />
+              </div>
+            </div>
+            <div class="field">
+              <label for="fQty">数量</label>
+              <div class="stepper">
+                <button id="qtyMinus" type="button" aria-label="减少数量">−</button>
+                <input id="fQty" type="text" inputmode="decimal" autocomplete="off" enterkeyhint="done" value="1" />
+                <button id="qtyPlus" type="button" aria-label="增加数量">+</button>
+              </div>
+            </div>
+          </div>
+          <p id="formError" class="form-error" role="alert" hidden></p>
+          <div class="sheet-subtotal">
+            <span>小计</span>
+            <strong id="sheetSubtotal">¥0.00</strong>
+          </div>
+          <div class="sheet-actions">
+            <button id="btnDelete" class="btn danger" type="button" hidden>删除商品</button>
+            <button id="btnSaveItem" class="btn primary" type="button">保存商品</button>
+          </div>
+        </form>
+      </section>
+
+      <!-- 设置与更新面板 -->
+      <div id="settingsBackdrop" class="backdrop" hidden></div>
+      <section id="settingsSheet" class="sheet settings-sheet" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>
+        <header class="sheet-head">
+          <h2 id="settingsTitle">设置</h2>
+          <button id="settingsDone" class="text-btn plain" type="button">完成</button>
+        </header>
+
+        <div class="set-group">
+          <h3>应用更新</h3>
+          <div class="version-row">
+            <div>
+              <p class="ver-label">当前版本</p>
+              <p class="ver-value" id="appVersion">—</p>
+            </div>
+            <button id="btnCheckUpdate" class="btn" type="button">检查更新</button>
+          </div>
+          <div id="updateBox" class="update-box" hidden>
+            <p id="updateStatus" class="update-status" role="status" aria-live="polite"></p>
+            <p id="updateNotes" class="update-notes" hidden></p>
+            <div id="updateProgress" class="progress" role="progressbar" aria-label="下载进度" aria-valuemin="0" aria-valuemax="100" hidden>
+              <span id="updateBar"></span>
+            </div>
+            <button id="btnInstallUpdate" class="btn primary" type="button" hidden>下载并安装</button>
+          </div>
+        </div>
+
+        <div class="set-group">
+          <h3>关于</h3>
+          <p class="about-text">小票机 · 模拟小票生成器。商品与单据数据只保存在本机，小票仅用于演示，票面已标注「模拟小票」。</p>
+          <p class="about-link">github.com/90265boi-boop/receipt-app</p>
+        </div>
+      </section>
+
+      <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,102 @@
+name: Release Android APK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check signing secrets
+        id: signing
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ]; then
+            echo "::notice::未配置 ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS，跳过自动发布（本地手动发布流程见 RELEASE.md）"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+            {
+              echo "storeFile=$RUNNER_TEMP/release.keystore"
+              echo "keyAlias=$ANDROID_KEY_ALIAS"
+              echo "password=$ANDROID_KEYSTORE_PASSWORD"
+            } > src-tauri/gen/android/keystore.properties
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.signing.outputs.skip != 'true'
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        if: steps.signing.outputs.skip != 'true'
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        if: steps.signing.outputs.skip != 'true'
+        with:
+          workspaces: src-tauri -> target
+
+      - uses: actions/setup-java@v4
+        if: steps.signing.outputs.skip != 'true'
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        if: steps.signing.outputs.skip != 'true'
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK
+        if: steps.signing.outputs.skip != 'true'
+        run: sdkmanager "ndk;27.0.12077973"
+
+      - name: Install npm dependencies
+        if: steps.signing.outputs.skip != 'true'
+        run: npm ci
+
+      - name: Build release APK (arm64-v8a + x86_64)
+        if: steps.signing.outputs.skip != 'true'
+        env:
+          NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/27.0.12077973
+        run: npx tauri android build --target aarch64 x86_64 --apk --ci
+
+      - name: Generate latest.json
+        id: manifest
+        if: steps.signing.outputs.skip != 'true'
+        run: |
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          NOTES_FILE="release-notes/$VERSION.md"
+          if [ -f "$NOTES_FILE" ]; then NOTES=$(cat "$NOTES_FILE"); else NOTES="小票机 v$VERSION"; fi
+          node scripts/make-latest.mjs "$VERSION" \
+            src-tauri/gen/android/app/build/outputs/apk/universal/release/app-universal-release.apk \
+            "$NOTES"
+
+      - name: Publish GitHub Release
+        if: steps.signing.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          VERSION=${{ steps.manifest.outputs.version }}
+          NOTES_FILE="release-notes/$VERSION.md"
+          if [ -f "$NOTES_FILE" ]; then NOTES=$(cat "$NOTES_FILE"); else NOTES="小票机 v$VERSION"; fi
+          gh release create "v$VERSION" \
+            "release-out/ReceiptSim_${VERSION}_universal.apk" \
+            release-out/latest.json \
+            --title "v$VERSION" \
+            --notes "$NOTES"
