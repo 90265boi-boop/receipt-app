@@ -43,6 +43,8 @@
 
 也可以直接推送 tag，让 `.github/workflows/release.yml` 在 GitHub 的机器上构建并发布（见下文）。
 
+> **注意 GitHub 的 `latest` 规则**：`releases/latest` 与 `/releases/latest/download/...` 取的是「最近发布」的正式版，不比较版本号。补发或重建旧版本（例如重传 v0.1.0）之后，务必执行 `gh release edit v0.2.0 --latest` 把新版本重新设为 latest，否则应用内更新会认为旧版本才是最新。
+
 ## 签名（重要，需自行备份）
 
 更新安装要求新旧 APK 使用**同一签名**；签名不一致时系统会拒绝覆盖安装，用户只能卸载重装（本地数据会丢）。

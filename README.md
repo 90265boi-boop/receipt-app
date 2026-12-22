@@ -6,6 +6,7 @@
 
 - 仓库：<https://github.com/90265boi-boop/receipt-app>
 - 下载：<https://github.com/90265boi-boop/receipt-app/releases/latest>（APK + `latest.json`）
+- 版本：v0.1.0（首个公开版本）→ v0.2.0（设置里可关闭小票条形码；首个通过应用内更新推送的版本）
 
 ## 功能
 

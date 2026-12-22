@@ -55,6 +55,19 @@
 
 模拟器截图见 `.taste-skill/emu/`（`hy-01-edit.jpg` 三键导航下的开单页、`hy-02-settings.jpg` 设置面板、`hy-03-after-back.jpg` 按返回键关闭面板后）。
 
+## 第三轮：应用内更新（v0.1.0 → v0.2.0 模拟器实测）
+
+| # | 问题 | 处理 |
+| --- | --- | --- |
+| 13 | 官方 `tauri-plugin-updater` 在 Android 上直接报 `Unsupported OS`（只支持桌面三端），更新检查不可用 | Android 改走自带通道：GitHub API 读取最新 Release → 比对版本 → Rust 下载 APK 到缓存并回报进度、校验 SHA-256 → 通过 `ReceiptAndroid.installApk` 桥接调起系统安装器。桌面保留官方插件。 |
+| 14 | 检查更新在 GitHub 直连不稳定的网络下会一直卡在「检查中…」 | 改用 `api.github.com`（实测比 `github.com` 直连稳定），请求加 20 秒总超时 / 15 秒连接超时，失败时明确提示「检查更新失败：…」。 |
+| 15 | （真机实测发现）点「下载并安装」没有任何反应，界面像什么都没发生 | 按钮点击处理沿用了旧判断（只看桌面端的 `pendingUpdate`），Android 的待更新信息存在 `pendingAndroid` 里，导致点击后实际执行的是「重新检查更新」。改为统一走 `handleInstallUpdate()` 分派，并把 `listen` 放进 `try` 内避免异常卡住按钮。修复后重新发布 v0.1.0 与 v0.2.0。 |
+| 16 | 重新发布 v0.1.0 后它变成了 GitHub 的 latest，v0.1.0 检查更新显示「已是最新」 | GitHub 的 `releases/latest` 按发布时间取最新，不按版本号。用 `gh release edit v0.2.0 --latest` 把 v0.2.0 固定为 latest；README/RELEASE 里注明「补发旧版本后必须重新指定 latest」。 |
+
+**端到端实测（模拟器，三键导航，v0.1.0 已安装）**：设置 → 自动检查 → 「发现新版本 v0.2.0」+ 更新说明 → 点「下载并安装」→ 按钮变「准备下载…」、进度条出现并走到 99% → 系统弹窗「Update this app? 小票机 / Cancel / Update」→ 点 Update → 「App updated / Done / Open」→ 点 Open → 设置里显示「当前版本 v0.2.0」「已是最新版本」，新增的「小票 → 显示条形码」开关在列，原有商品与金额（¥40.00）保持不变。截图：`upd-07-found.jpg`、`upd-10-progress.jpg`、`upd-11-installer.jpg`、`upd-13-after-update.jpg`、`upd-14-v020.jpg`。
+
+条形码开关（浏览器自测）：关闭后小票画布高度从 2508 → 2372（少 136px，即不再绘制条形码区域），`showBarcode:false` 写入本地存储；在预览页打开的设置关闭后仍停留在预览页；重新打开开关恢复 2508。
+
 ## 仍然存在的差距（如实记录）
 
 - 商品面板没有做焦点陷阱（Tab 可以走到背景元素）；Esc 和点遮罩可关闭。
