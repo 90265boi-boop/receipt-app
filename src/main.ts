@@ -60,8 +60,6 @@ const els = {
   sumSubtotal2: $<HTMLElement>("#sumSubtotal2"),
   sumDiscount2: $<HTMLElement>("#sumDiscount2"),
   sumDue2: $<HTMLElement>("#sumDue2"),
-  btnInfoToggle: $<HTMLButtonElement>("#btnInfoToggle"),
-  infoBody: $<HTMLDivElement>("#infoBody"),
   receiptCanvas: $<HTMLCanvasElement>("#receiptCanvas"),
   pngBtns: Array.from(document.querySelectorAll<HTMLButtonElement>(".js-png")),
   pdfBtns: Array.from(document.querySelectorAll<HTMLButtonElement>(".js-pdf")),
@@ -109,18 +107,6 @@ let cashTouched = data.cashReceived !== null;
 let cashText = data.cashReceived !== null ? money(data.cashReceived) : "";
 let busy = false;
 let toastTimer = 0;
-
-const TEXT_FIELDS = [
-  "storeName",
-  "branch",
-  "address",
-  "phone",
-  "cashier",
-  "orderNo",
-  "datetime",
-  "note",
-  "footer",
-] as const;
 
 /* ---------- 小工具 ---------- */
 
@@ -394,18 +380,6 @@ TABLET_QUERY.addEventListener("change", () => {
   render();
 });
 
-/* ---------- 文本字段绑定 ---------- */
-
-for (const key of TEXT_FIELDS) {
-  const input = document.querySelector<HTMLInputElement>(`[data-field="${key}"]`);
-  if (!input) continue;
-  input.value = data[key];
-  input.addEventListener("input", () => {
-    data[key] = input.value;
-    render();
-  });
-}
-
 els.fDiscount.addEventListener("input", () => {
   discountText = els.fDiscount.value;
   data.discount = Math.max(0, parseNum(discountText));
@@ -444,13 +418,6 @@ els.fShowBarcode.addEventListener("change", () => {
   render();
 });
 
-els.btnInfoToggle.addEventListener("click", () => {
-  const open = els.infoBody.hidden;
-  els.infoBody.hidden = !open;
-  els.btnInfoToggle.textContent = open ? "收起" : "展开";
-  els.btnInfoToggle.setAttribute("aria-expanded", String(open));
-});
-
 /* ---------- 新建一单 ---------- */
 
 els.btnNew.addEventListener("click", () => {
@@ -458,10 +425,6 @@ els.btnNew.addEventListener("click", () => {
   discountText = "";
   cashTouched = false;
   cashText = "";
-  for (const key of TEXT_FIELDS) {
-    const input = document.querySelector<HTMLInputElement>(`[data-field="${key}"]`);
-    if (input) input.value = data[key];
-  }
   if (navState.sheet !== "none") navBack();
   if (navState.tab === "preview") navBack();
   render();

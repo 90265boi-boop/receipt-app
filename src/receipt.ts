@@ -198,7 +198,7 @@ function paint(ctx: CanvasRenderingContext2D, d: ReceiptData, record: boolean): 
   kv(`商品合计（${trimQty(t.count)} 件）`, yuan(t.subtotal));
   if (t.discount > 0) kv("优惠", `-${yuan(t.discount)}`);
   y += 4;
-  kv("应收", yuan(t.due), 34, 700, 54);
+  kv("金额", yuan(t.due), 34, 700, 54);
 
   dash(14, 20);
   kv("支付方式", PAY_LABEL[d.payMethod]);

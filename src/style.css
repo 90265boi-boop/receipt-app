@@ -429,20 +429,6 @@ input[type="datetime-local"]:focus {
   font-variant-numeric: tabular-nums;
 }
 
-.info-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 14px 12px;
-}
-
-.info-grid .field + .field {
-  margin-top: 0;
-}
-
-.info-grid .span2 {
-  grid-column: 1 / -1;
-}
-
 /* 支付方式 */
 
 .pay-method {
@@ -1205,13 +1191,5 @@ input[type="datetime-local"]:focus {
 @media (max-width: 359px) {
   .chips {
     grid-template-columns: repeat(2, 1fr);
-  }
-
-  .info-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .info-grid .span2 {
-    grid-column: auto;
   }
 }
