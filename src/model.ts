@@ -23,6 +23,8 @@ export interface ReceiptData {
   cashReceived: number | null;
   note: string;
   footer: string;
+  /** 是否在小票底部打印条形码（装饰码，按单号生成） */
+  showBarcode: boolean;
 }
 
 export interface Totals {
@@ -144,6 +146,7 @@ export function defaultData(): ReceiptData {
     cashReceived: 50,
     note: "",
     footer: "谢谢惠顾，欢迎再次光临",
+    showBarcode: true,
   };
 }
 
@@ -194,6 +197,7 @@ export function loadData(): ReceiptData {
         saved.cashReceived === null || saved.cashReceived === undefined ? null : Math.max(0, parseNum(saved.cashReceived)),
       note: typeof saved.note === "string" ? saved.note : base.note,
       footer: typeof saved.footer === "string" ? saved.footer : base.footer,
+      showBarcode: typeof saved.showBarcode === "boolean" ? saved.showBarcode : base.showBarcode,
     };
   } catch {
     return base;

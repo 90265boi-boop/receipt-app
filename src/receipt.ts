@@ -232,11 +232,15 @@ function paint(ctx: CanvasRenderingContext2D, d: ReceiptData, record: boolean): 
   y += 26;
   centered("模拟小票 · 非真实交易凭证", 18, 400, 28, MUTED);
 
-  // ---- 条形码（根据单号生成的装饰码） ----
+  // ---- 条形码（根据单号生成的装饰码，可在设置里关闭；单号文字始终保留） ----
   if (d.orderNo.trim()) {
-    y += 10;
-    if (record) drawBarcode(ctx, d.orderNo.trim(), cx, y, 400, 56);
-    y += 56 + 28;
+    if (d.showBarcode !== false) {
+      y += 10;
+      if (record) drawBarcode(ctx, d.orderNo.trim(), cx, y, 400, 56);
+      y += 56 + 28;
+    } else {
+      y += 26;
+    }
     font(21, 600);
     put(d.orderNo.trim(), cx, "center");
   }

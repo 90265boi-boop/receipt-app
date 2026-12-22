@@ -47,6 +47,7 @@ const els = {
   btnAddEmpty: $<HTMLButtonElement>("#btnAddEmpty"),
   fDiscount: $<HTMLInputElement>("#fDiscount"),
   fCash: $<HTMLInputElement>("#fCash"),
+  fShowBarcode: $<HTMLInputElement>("#fShowBarcode"),
   payChips: $<HTMLDivElement>("#payChips"),
   cashFields: $<HTMLDivElement>("#cashFields"),
   sumOther: $<HTMLDListElement>("#sumOther"),
@@ -428,6 +429,12 @@ els.payChips.addEventListener("change", (ev) => {
   render();
 });
 
+els.fShowBarcode.checked = data.showBarcode !== false;
+els.fShowBarcode.addEventListener("change", () => {
+  data.showBarcode = els.fShowBarcode.checked;
+  render();
+});
+
 els.btnInfoToggle.addEventListener("click", () => {
   const open = els.infoBody.hidden;
   els.infoBody.hidden = !open;
@@ -771,6 +778,7 @@ async function handleCheckUpdate(): Promise<void> {
   }
   updateChecking = true;
   pendingUpdate = null;
+  pendingAndroid = null;
   els.btnCheckUpdate.disabled = true;
   els.btnCheckUpdate.textContent = "检查中…";
   els.btnInstallUpdate.hidden = true;
@@ -819,16 +827,18 @@ async function installAndroidUpdate(info: AndroidUpdateInfo): Promise<void> {
   els.updateBar.style.width = "0%";
 
   let total = info.size ?? 0;
-  const unlisten = await listen<{ downloaded: number; total: number }>("update-progress", (ev) => {
-    const { downloaded, total: reported } = ev.payload;
-    if (reported > 0) total = reported;
-    const pct = total > 0 ? Math.min(100, Math.round((downloaded / total) * 100)) : 0;
-    els.updateBar.style.width = `${pct}%`;
-    els.updateProgress.setAttribute("aria-valuenow", String(pct));
-    els.btnInstallUpdate.textContent = total > 0 ? `正在下载 ${pct}%` : "正在下载…";
-  });
+  let unlisten: (() => void) | null = null;
 
   try {
+    unlisten = await listen<{ downloaded: number; total: number }>("update-progress", (ev) => {
+      const { downloaded, total: reported } = ev.payload;
+      if (reported > 0) total = reported;
+      const pct = total > 0 ? Math.min(100, Math.round((downloaded / total) * 100)) : 0;
+      els.updateBar.style.width = `${pct}%`;
+      els.updateProgress.setAttribute("aria-valuenow", String(pct));
+      els.btnInstallUpdate.textContent = total > 0 ? `正在下载 ${pct}%` : "正在下载…";
+    });
+
     const fileName = `ReceiptSim_${info.version.replace(/[^\w.-]/g, "_")}.apk`;
     const path = await invoke<string>("download_apk", {
       url: info.apk_url,
@@ -859,7 +869,7 @@ async function installAndroidUpdate(info: AndroidUpdateInfo): Promise<void> {
     setInstallBusy(false);
     setUpdateStatus(`更新失败：${errorText(err)}`, "err");
   } finally {
-    unlisten();
+    unlisten?.();
   }
 }
 
@@ -870,7 +880,11 @@ async function handleInstallUpdate(): Promise<void> {
     return;
   }
   const update = pendingUpdate;
-  if (!update) return;
+  if (!update) {
+    // 没有待安装的更新（例如失败后按钮变成「重新检查更新」）→ 重新检查
+    void handleCheckUpdate();
+    return;
+  }
   updateInstalling = true;
   setInstallBusy(true);
   els.btnInstallUpdate.textContent = "准备下载…";
@@ -940,10 +954,7 @@ els.btnSettings.addEventListener("click", openSettings);
 els.settingsDone.addEventListener("click", closeSettings);
 els.settingsBackdrop.addEventListener("click", closeSettings);
 els.btnCheckUpdate.addEventListener("click", () => void handleCheckUpdate());
-els.btnInstallUpdate.addEventListener("click", () => {
-  if (pendingUpdate) void handleInstallUpdate();
-  else void handleCheckUpdate();
-});
+els.btnInstallUpdate.addEventListener("click", () => void handleInstallUpdate());
 
 /* ---------- 软键盘避让 ---------- */
 
