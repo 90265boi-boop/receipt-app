@@ -1,4 +1,4 @@
-import { calcTotals, formatDateTime, money, PAY_LABEL, trimQty, yuan, type ReceiptData } from "./model";
+import { calcTotals, formatDateTime, money, trimQty, yuan, type ReceiptData } from "./model";
 
 /** 小票逻辑宽度（约等于 80mm 热敏纸 576 点） */
 export const RECEIPT_W = 576;
@@ -193,20 +193,11 @@ function paint(ctx: CanvasRenderingContext2D, d: ReceiptData, record: boolean): 
     ctx.fillStyle = INK;
   }
 
-  // ---- 合计 ----
+  // ---- 合计：只有件数和金额，没有收银/支付逻辑 ----
   dash(12, 22);
-  kv(`商品合计（${trimQty(t.count)} 件）`, yuan(t.subtotal));
-  if (t.discount > 0) kv("优惠", `-${yuan(t.discount)}`);
+  kv("商品数量", `${trimQty(t.count)} 件`, 22, 400, 36);
   y += 4;
-  kv("金额", yuan(t.due), 34, 700, 54);
-
-  dash(14, 20);
-  kv("支付方式", PAY_LABEL[d.payMethod]);
-  kv("实收", yuan(t.received));
-  if (d.payMethod === "cash") {
-    kv("找零", yuan(t.change));
-    if (t.short > 0) kv("实收不足", yuan(t.short));
-  }
+  kv("金额", yuan(t.total), 34, 700, 54);
 
   // ---- 备注 ----
   if (d.note.trim()) {

@@ -10,18 +10,20 @@ import {
   formatDateTime,
   freshOrder,
   loadData,
+  loadHistory,
   money,
   parseNum,
-  PAY_LABEL,
+  pushHistory,
   round2,
   saveData,
+  saveHistory,
   stampForFile,
   toLocalInput,
   trimQty,
   uid,
   yuan,
+  type HistoryOrder,
   type Item,
-  type PayMethod,
   type ReceiptData,
 } from "./model";
 import { buildReceiptPdf, canvasToPngBytes, renderReceipt } from "./receipt";
@@ -45,21 +47,7 @@ const els = {
   itemEmpty: $<HTMLDivElement>("#itemEmpty"),
   btnAdd: $<HTMLButtonElement>("#btnAdd"),
   btnAddEmpty: $<HTMLButtonElement>("#btnAddEmpty"),
-  fDiscount: $<HTMLInputElement>("#fDiscount"),
-  fCash: $<HTMLInputElement>("#fCash"),
   fShowBarcode: $<HTMLInputElement>("#fShowBarcode"),
-  payChips: $<HTMLDivElement>("#payChips"),
-  cashFields: $<HTMLDivElement>("#cashFields"),
-  sumOther: $<HTMLDListElement>("#sumOther"),
-  sumSubtotal: $<HTMLElement>("#sumSubtotal"),
-  sumDiscount: $<HTMLElement>("#sumDiscount"),
-  sumDue: $<HTMLElement>("#sumDue"),
-  sumChange: $<HTMLElement>("#sumChange"),
-  shortRow: $<HTMLDivElement>("#shortRow"),
-  sumShort: $<HTMLElement>("#sumShort"),
-  sumSubtotal2: $<HTMLElement>("#sumSubtotal2"),
-  sumDiscount2: $<HTMLElement>("#sumDiscount2"),
-  sumDue2: $<HTMLElement>("#sumDue2"),
   receiptCanvas: $<HTMLCanvasElement>("#receiptCanvas"),
   pngBtns: Array.from(document.querySelectorAll<HTMLButtonElement>(".js-png")),
   pdfBtns: Array.from(document.querySelectorAll<HTMLButtonElement>(".js-pdf")),
@@ -83,6 +71,21 @@ const els = {
   btnDelete: $<HTMLButtonElement>("#btnDelete"),
   btnSaveItem: $<HTMLButtonElement>("#btnSaveItem"),
   toast: $<HTMLDivElement>("#toast"),
+  btnHistory: $<HTMLButtonElement>("#btnHistory"),
+  historyBackdrop: $<HTMLDivElement>("#historyBackdrop"),
+  historySheet: $<HTMLElement>("#historySheet"),
+  historyListView: $<HTMLDivElement>("#historyListView"),
+  historyDetailView: $<HTMLDivElement>("#historyDetailView"),
+  historyDone: $<HTMLButtonElement>("#historyDone"),
+  historyList: $<HTMLUListElement>("#historyList"),
+  historyEmpty: $<HTMLDivElement>("#historyEmpty"),
+  historyBack: $<HTMLButtonElement>("#historyBack"),
+  historyDetailClose: $<HTMLButtonElement>("#historyDetailClose"),
+  historyDetailMeta: $<HTMLParagraphElement>("#historyDetailMeta"),
+  historyCanvas: $<HTMLCanvasElement>("#historyCanvas"),
+  btnHistoryDelete: $<HTMLButtonElement>("#btnHistoryDelete"),
+  btnHistoryPng: $<HTMLButtonElement>("#btnHistoryPng"),
+  btnHistoryPdf: $<HTMLButtonElement>("#btnHistoryPdf"),
   btnSettings: $<HTMLButtonElement>("#btnSettings"),
   settingsBackdrop: $<HTMLDivElement>("#settingsBackdrop"),
   settingsSheet: $<HTMLElement>("#settingsSheet"),
@@ -100,11 +103,10 @@ const els = {
 const TABLET_QUERY = window.matchMedia("(min-width: 960px)");
 
 let data: ReceiptData = loadData();
+let orders: HistoryOrder[] = loadHistory();
+let viewingHistoryId: string | null = null;
 let activeTab: "edit" | "preview" = "edit";
 let editingId: string | null = null;
-let discountText = data.discount > 0 ? money(data.discount) : "";
-let cashTouched = data.cashReceived !== null;
-let cashText = data.cashReceived !== null ? money(data.cashReceived) : "";
 let busy = false;
 let toastTimer = 0;
 
@@ -128,7 +130,7 @@ function shortPath(p: string): string {
   return parts.length > 2 ? `…${parts.slice(-2).join("/")}` : p;
 }
 
-/* ---------- 渲染 ---------- */
+/* ---------- 渲染：当前小票 ---------- */
 
 function renderItems(t: ReturnType<typeof calcTotals>): void {
   els.itemList.textContent = "";
@@ -187,53 +189,77 @@ function previewVisible(): boolean {
 
 function render(): void {
   const t = calcTotals(data);
-  const cash = data.payMethod === "cash";
-
   els.topMeta.textContent = `${data.orderNo || "未填单号"} · ${formatDateTime(data.datetime)}`;
   renderItems(t);
-
-  // 优惠
-  if (document.activeElement !== els.fDiscount) {
-    els.fDiscount.value = discountText;
-  }
-
-  // 支付方式
-  const radios = els.payChips.querySelectorAll<HTMLInputElement>('input[name="pay"]');
-  radios.forEach((r) => {
-    r.checked = r.value === data.payMethod;
-  });
-  els.cashFields.hidden = !cash;
-  els.sumOther.hidden = cash;
-
-  // 实收现金：未手动改过时跟随应收
-  if (!cashTouched) {
-    cashText = money(t.due);
-    data.cashReceived = null;
-  }
-  if (document.activeElement !== els.fCash) {
-    els.fCash.value = cash ? cashText : "";
-  }
-
-  els.sumSubtotal.textContent = yuan(t.subtotal);
-  els.sumDiscount.textContent = t.discount > 0 ? `-${yuan(t.discount)}` : "-¥0.00";
-  els.sumDue.textContent = yuan(t.due);
-  els.sumChange.textContent = yuan(t.change);
-  els.shortRow.hidden = t.short <= 0;
-  els.sumShort.textContent = `还差 ${yuan(t.short)}`;
-  els.sumSubtotal2.textContent = yuan(t.subtotal);
-  els.sumDiscount2.textContent = t.discount > 0 ? `-${yuan(t.discount)}` : "-¥0.00";
-  els.sumDue2.textContent = yuan(t.due);
-
-  els.barTotal.textContent = yuan(t.due);
-  els.barSub.textContent = `共 ${trimQty(t.count)} 件 · ${PAY_LABEL[data.payMethod]}`;
-
+  els.barTotal.textContent = yuan(t.total);
+  els.barSub.textContent = `共 ${trimQty(t.count)} 件`;
   if (previewVisible()) renderPreview();
   saveData(data);
 }
 
+/* ---------- 历史订单 ---------- */
+
+function currentHistoryOrder(): HistoryOrder | null {
+  return orders.find((h) => h.id === viewingHistoryId) ?? null;
+}
+
+function renderHistoryList(): void {
+  els.historyList.textContent = "";
+  els.historyEmpty.hidden = orders.length > 0;
+  const frag = document.createDocumentFragment();
+  for (const order of orders) {
+    const t = calcTotals(order.data);
+    const li = document.createElement("li");
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "history-row";
+    btn.dataset.id = order.id;
+    btn.setAttribute("aria-label", `查看历史订单 ${order.data.orderNo}，金额 ${yuan(t.total)}`);
+
+    const main = document.createElement("span");
+    main.className = "history-main";
+    const no = document.createElement("span");
+    no.className = "history-no";
+    no.textContent = order.data.orderNo || "未填单号";
+    const sub = document.createElement("span");
+    sub.className = "history-sub";
+    sub.textContent = `${formatDateTime(order.data.datetime)} · ${trimQty(t.count)} 件`;
+    main.append(no, sub);
+
+    const amt = document.createElement("span");
+    amt.className = "history-amt";
+    amt.textContent = yuan(t.total);
+
+    const chev = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    chev.setAttribute("viewBox", "0 0 24 24");
+    chev.setAttribute("aria-hidden", "true");
+    chev.setAttribute("class", "history-chev");
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", "M9.5 6l6 6-6 6");
+    chev.append(path);
+
+    btn.append(main, amt, chev);
+    li.append(btn);
+    frag.append(li);
+  }
+  els.historyList.append(frag);
+}
+
+function renderHistoryDetail(): void {
+  const order = currentHistoryOrder();
+  if (!order) return;
+  const rendered = renderReceipt(order.data);
+  els.historyCanvas.width = rendered.canvas.width;
+  els.historyCanvas.height = rendered.canvas.height;
+  const ctx = els.historyCanvas.getContext("2d");
+  if (ctx) ctx.drawImage(rendered.canvas, 0, 0);
+  const t = calcTotals(order.data);
+  els.historyDetailMeta.textContent = `${formatDateTime(order.data.datetime)} · ${trimQty(t.count)} 件 · 合计 ${yuan(t.total)}`;
+}
+
 /* ---------- 标签页、面板与 Android 返回键 ---------- */
 
-type SheetKind = "none" | "item" | "settings";
+type SheetKind = "none" | "item" | "settings" | "history" | "historyOrder";
 
 interface NavState {
   __receiptNav: true;
@@ -245,11 +271,12 @@ const NAV_BASE: NavState = { __receiptNav: true, tab: "edit", sheet: "none" };
 const LAST_TAB_KEY = "receipt-sim:last-tab";
 
 // 本地导航栈与浏览器 history 一一对应：底层是开单首页，
-// 打开小票预览 / 商品面板 / 设置面板时各压入一条记录。
-// Android 的返回键（三键导航的三角键或全面屏手势）会让 WebView 执行 history.back()，
-// 这里按「设置面板 → 商品面板 → 小票预览 → 退出应用」逐级返回。
+// 打开小票预览 / 商品面板 / 设置面板 / 历史订单时各压入一条记录。
+// 每次返回都逐级出栈：设置面板 → 商品面板 → 历史详情 → 历史列表 → 小票预览 → 开单首页。
 const navStack: NavState[] = [NAV_BASE];
 let navState: NavState = NAV_BASE;
+
+const SHEET_KINDS: SheetKind[] = ["none", "item", "settings", "history", "historyOrder"];
 
 function readNav(): NavState {
   const s = history.state as Partial<NavState> | null;
@@ -257,9 +284,10 @@ function readNav(): NavState {
     s &&
     s.__receiptNav === true &&
     (s.tab === "edit" || s.tab === "preview") &&
-    (s.sheet === "none" || s.sheet === "item" || s.sheet === "settings")
+    typeof s.sheet === "string" &&
+    (SHEET_KINDS as string[]).includes(s.sheet)
   ) {
-    return { __receiptNav: true, tab: s.tab, sheet: s.sheet };
+    return { __receiptNav: true, tab: s.tab, sheet: s.sheet as SheetKind };
   }
   return NAV_BASE;
 }
@@ -277,7 +305,7 @@ function applyNav(next: NavState): void {
   const tabChanged = prev.tab !== next.tab;
   const anySheet = next.sheet !== "none";
 
-  // 面板显隐
+  // 商品面板
   if (next.sheet !== "item") {
     els.itemSheet.hidden = true;
     if (prev.sheet === "item") {
@@ -285,16 +313,18 @@ function applyNav(next: NavState): void {
       editingId = null;
     }
   }
-  if (next.sheet !== "settings") {
-    els.settingsSheet.hidden = true;
-    if (prev.sheet === "settings") els.settingsBackdrop.hidden = true;
-  }
   if (next.sheet === "item" && sheetChanged) {
     els.sheetBackdrop.hidden = false;
     els.itemSheet.hidden = false;
     window.setTimeout(() => {
       if (navState.sheet === "item") els.fName.focus();
     }, 60);
+  }
+
+  // 设置面板
+  if (next.sheet !== "settings") {
+    els.settingsSheet.hidden = true;
+    if (prev.sheet === "settings") els.settingsBackdrop.hidden = true;
   }
   if (next.sheet === "settings" && sheetChanged) {
     els.settingsBackdrop.hidden = false;
@@ -305,6 +335,22 @@ function applyNav(next: NavState): void {
       void handleCheckUpdate();
     }
   }
+
+  // 历史订单面板（列表 / 详情共用一层遮罩与面板）
+  const prevHistory = prev.sheet === "history" || prev.sheet === "historyOrder";
+  const nextHistory = next.sheet === "history" || next.sheet === "historyOrder";
+  if (!nextHistory) {
+    els.historySheet.hidden = true;
+    if (prevHistory) els.historyBackdrop.hidden = true;
+  } else {
+    els.historyBackdrop.hidden = false;
+    els.historySheet.hidden = false;
+    els.historyListView.hidden = next.sheet !== "history";
+    els.historyDetailView.hidden = next.sheet !== "historyOrder";
+    if (next.sheet === "history" && prev.sheet !== "history") renderHistoryList();
+    if (next.sheet === "historyOrder" && prev.sheet !== "historyOrder") renderHistoryDetail();
+  }
+
   document.body.style.overflow = anySheet ? "hidden" : "";
   if (next.sheet === "none" && prev.sheet !== "none") {
     (document.activeElement as HTMLElement | null)?.blur();
@@ -330,7 +376,7 @@ function applyNav(next: NavState): void {
   }
 }
 
-/** 进入下一层界面（小票预览 / 商品面板 / 设置面板） */
+/** 进入下一层界面（小票预览 / 各类面板） */
 function goNav(next: { tab: "edit" | "preview"; sheet?: SheetKind }): void {
   const target: NavState = { __receiptNav: true, tab: next.tab, sheet: next.sheet ?? "none" };
   if (sameNav(target, navState)) return;
@@ -339,7 +385,19 @@ function goNav(next: { tab: "edit" | "preview"; sheet?: SheetKind }): void {
   applyNav(target);
 }
 
-/** 界面上的「取消 / 完成 / 返回」都走 history.back()，界面与 history 栈保持一致 */
+/** 一次性退回栈里满足条件的最近一层（用 history.go(-n) 保持栈同步） */
+function popTo(predicate: (s: NavState) => boolean): void {
+  let idx = navStack.length - 1;
+  while (idx > 0 && !predicate(navStack[idx])) idx--;
+  if (!predicate(navStack[idx])) return;
+  const delta = navStack.length - 1 - idx;
+  const target = navStack[idx];
+  navStack.length = idx + 1;
+  applyNav(target);
+  if (delta > 0) history.go(-delta);
+}
+
+/** 界面上的「取消 / 完成 / 返回」都走 history.back()，界面与 orders 栈保持一致 */
 function navBack(): void {
   if (navStack.length <= 1) return;
   navStack.pop();
@@ -348,7 +406,7 @@ function navBack(): void {
   history.back();
 }
 
-// 系统返回键 / 浏览器后退：把本地栈对齐到 history.state 再应用
+// 浏览器后退 / 桌面端侧键后退：把本地栈对齐到 history.state 再应用
 window.addEventListener("popstate", () => {
   const actual = readNav();
   const top = navStack[navStack.length - 1];
@@ -362,13 +420,17 @@ window.addEventListener("popstate", () => {
 });
 
 function selectTab(tab: "edit" | "preview"): void {
-  if (navState.sheet !== "none") {
+  if (tab === navState.tab && navState.sheet === "none") return;
+  if (tab === navState.tab) {
     navBack();
     return;
   }
-  if (navState.tab === tab) return;
-  if (tab === "edit") navBack(); // 小票预览是从开单页进入的，回开单 = 后退一层
-  else goNav({ tab: "preview", sheet: "none" });
+  if (tab === "edit") {
+    // 回开单首页：一路退回到栈底
+    popTo((s) => s.tab === "edit" && s.sheet === "none");
+    return;
+  }
+  goNav({ tab: "preview", sheet: "none" });
 }
 
 els.tabEdit.addEventListener("click", () => selectTab("edit"));
@@ -380,55 +442,70 @@ TABLET_QUERY.addEventListener("change", () => {
   render();
 });
 
-els.fDiscount.addEventListener("input", () => {
-  discountText = els.fDiscount.value;
-  data.discount = Math.max(0, parseNum(discountText));
-  render();
-});
-
-els.fDiscount.addEventListener("blur", () => {
-  if (discountText.trim() !== "") {
-    discountText = money(parseNum(discountText));
-  }
-  render();
-});
-
-els.fCash.addEventListener("input", () => {
-  cashTouched = true;
-  cashText = els.fCash.value;
-  data.cashReceived = Math.max(0, parseNum(cashText));
-  render();
-});
-
-els.fCash.addEventListener("blur", () => {
-  if (cashText.trim() !== "") cashText = money(parseNum(cashText));
-  render();
-});
-
-els.payChips.addEventListener("change", (ev) => {
-  const target = ev.target as HTMLInputElement;
-  if (target.name !== "pay") return;
-  data.payMethod = target.value as PayMethod;
-  render();
-});
-
 els.fShowBarcode.checked = data.showBarcode !== false;
 els.fShowBarcode.addEventListener("change", () => {
   data.showBarcode = els.fShowBarcode.checked;
   render();
 });
 
-/* ---------- 新建一单 ---------- */
+/* ---------- 新建一单（当前小票自动存入历史） ---------- */
 
 els.btnNew.addEventListener("click", () => {
+  let archived = false;
+  if (data.items.length > 0) {
+    orders = pushHistory(orders, data);
+    saveHistory(orders);
+    archived = true;
+  }
   data = freshOrder(data);
-  discountText = "";
-  cashTouched = false;
-  cashText = "";
   if (navState.sheet !== "none") navBack();
   if (navState.tab === "preview") navBack();
   render();
-  showToast(`已新建一单，单号 ${data.orderNo}`);
+  showToast(archived ? `已存入历史，新单号 ${data.orderNo}` : `已新建一单，单号 ${data.orderNo}`);
+});
+
+/* ---------- 历史订单面板 ---------- */
+
+function openHistory(): void {
+  if (navState.sheet === "none") goNav({ tab: navState.tab, sheet: "history" });
+}
+
+function closeHistorySheet(): void {
+  if (navState.sheet !== "history" && navState.sheet !== "historyOrder") return;
+  viewingHistoryId = null;
+  popTo((s) => s.sheet !== "history" && s.sheet !== "historyOrder");
+}
+
+function stepBackFromHistory(): void {
+  if (navState.sheet === "historyOrder") {
+    viewingHistoryId = null;
+    navBack();
+  } else if (navState.sheet === "history") {
+    navBack();
+  }
+}
+
+els.btnHistory.addEventListener("click", openHistory);
+els.historyDone.addEventListener("click", stepBackFromHistory);
+els.historyBack.addEventListener("click", stepBackFromHistory);
+els.historyDetailClose.addEventListener("click", stepBackFromHistory);
+els.historyBackdrop.addEventListener("click", closeHistorySheet);
+
+els.historyList.addEventListener("click", (ev) => {
+  const row = (ev.target as HTMLElement).closest<HTMLButtonElement>(".history-row");
+  if (!row?.dataset.id) return;
+  viewingHistoryId = row.dataset.id;
+  goNav({ tab: navState.tab, sheet: "historyOrder" });
+});
+
+els.btnHistoryDelete.addEventListener("click", () => {
+  const order = currentHistoryOrder();
+  if (!order) return;
+  orders = orders.filter((h) => h.id !== order.id);
+  saveHistory(orders);
+  viewingHistoryId = null;
+  navBack(); // 回到历史列表（applyNav 会重新渲染列表）
+  showToast("已删除该历史订单");
 });
 
 /* ---------- 商品编辑面板 ---------- */
@@ -540,12 +617,12 @@ els.btnDelete.addEventListener("click", () => {
 
 document.addEventListener("keydown", (ev) => {
   if (ev.key !== "Escape") return;
-  if (!els.itemSheet.hidden) {
-    ev.preventDefault();
-    closeSheet();
-  } else if (!els.settingsSheet.hidden) {
-    ev.preventDefault();
-    closeSettings();
+  if (navState.sheet === "none") return;
+  ev.preventDefault();
+  if (navState.sheet === "historyOrder" || navState.sheet === "history") {
+    stepBackFromHistory();
+  } else {
+    navBack();
   }
 });
 
@@ -553,24 +630,25 @@ document.addEventListener("keydown", (ev) => {
 
 function setBusy(next: boolean): void {
   busy = next;
-  for (const btn of [...els.pngBtns, ...els.pdfBtns]) {
+  for (const btn of [...els.pngBtns, ...els.pdfBtns, els.btnHistoryPng, els.btnHistoryPdf]) {
     btn.disabled = next;
     btn.style.opacity = next ? "0.6" : "";
   }
 }
 
-async function exportReceipt(kind: "png" | "pdf"): Promise<void> {
+/** source 默认导出当前正在编辑的小票；历史详情里传入那条历史订单的快照 */
+async function exportReceipt(kind: "png" | "pdf", source: ReceiptData = data): Promise<void> {
   if (busy) return;
-  if (data.items.length === 0) {
+  if (source.items.length === 0) {
     showToast("还没有商品，先添加商品再导出");
     return;
   }
   setBusy(true);
   try {
-    const rendered = renderReceipt(data);
+    const rendered = renderReceipt(source);
     const bytes = kind === "png" ? await canvasToPngBytes(rendered.canvas) : await buildReceiptPdf(rendered.canvas);
-    const fileBase = sanitizeFileName(data.orderNo) || "receipt";
-    const fileName = `小票_${fileBase}_${stampForFile(data.datetime)}.${kind}`;
+    const fileBase = sanitizeFileName(source.orderNo) || "receipt";
+    const fileName = `小票_${fileBase}_${stampForFile(source.datetime)}.${kind}`;
     const res = await saveReceiptFile(fileName, bytes, kind);
     if (!res) return; // 用户取消保存
     if (res.kind === "browser") {
@@ -591,6 +669,14 @@ async function exportReceipt(kind: "png" | "pdf"): Promise<void> {
 
 for (const btn of els.pngBtns) btn.addEventListener("click", () => void exportReceipt("png"));
 for (const btn of els.pdfBtns) btn.addEventListener("click", () => void exportReceipt("pdf"));
+els.btnHistoryPng.addEventListener("click", () => {
+  const order = currentHistoryOrder();
+  if (order) void exportReceipt("png", order.data);
+});
+els.btnHistoryPdf.addEventListener("click", () => {
+  const order = currentHistoryOrder();
+  if (order) void exportReceipt("pdf", order.data);
+});
 
 /* ---------- 设置与更新 ---------- */
 
@@ -681,9 +767,9 @@ function setUpdateStatus(text: string, kind: "" | "ok" | "err" = ""): void {
   els.updateStatus.dataset.kind = kind;
 }
 
-function setInstallBusy(busy: boolean): void {
-  els.btnInstallUpdate.disabled = busy;
-  els.btnCheckUpdate.disabled = busy || updateChecking;
+function setInstallBusy(next: boolean): void {
+  els.btnInstallUpdate.disabled = next;
+  els.btnCheckUpdate.disabled = next || updateChecking;
 }
 
 function resetUpdateBox(): void {
@@ -931,8 +1017,8 @@ els.btnInstallUpdate.addEventListener("click", () => void handleInstallUpdate())
 /* ---------- Android 三键 / 手势返回键 ---------- */
 
 // 接管系统返回键（Tauri 官方 onBackButtonPress），不再依赖 WebView 的 canGoBack 判断：
-// - 设置面板打开 → 关闭设置，回到打开前的页面
-// - 商品面板打开 → 关闭商品面板
+// - 历史详情 → 历史列表 → 关闭历史面板
+// - 设置面板 / 商品面板 → 关闭面板
 // - 在小票预览 → 回到开单
 // - 已在开单首页 → 与系统一致：退出应用（结束任务回到桌面，数据已实时保存）
 function handleAndroidBack(): void {
@@ -975,7 +1061,6 @@ window.addEventListener("resize", syncKeyboardInset);
 
 /* ---------- 启动 ---------- */
 
-// 每次打开时，如当天日期已变则只刷新时间，不覆盖用户填写的内容
 if (!data.datetime) data.datetime = toLocalInput(new Date());
 
 history.replaceState(NAV_BASE, "");

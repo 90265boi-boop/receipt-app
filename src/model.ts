@@ -1,5 +1,3 @@
-export type PayMethod = "cash" | "wechat" | "alipay" | "card";
-
 export interface Item {
   id: string;
   name: string;
@@ -17,10 +15,6 @@ export interface ReceiptData {
   /** datetime-local 值，形如 2026-12-22T14:30:05 */
   datetime: string;
   items: Item[];
-  discount: number;
-  payMethod: PayMethod;
-  /** 实收现金；用户未改动时跟随应收 */
-  cashReceived: number | null;
   note: string;
   footer: string;
   /** 是否在小票底部打印条形码（装饰码，按单号生成） */
@@ -29,22 +23,21 @@ export interface ReceiptData {
 
 export interface Totals {
   count: number;
-  subtotal: number;
-  discount: number;
-  due: number;
-  received: number;
-  change: number;
-  short: number;
+  /** 商品金额合计（保留两位小数） */
+  total: number;
 }
 
-export const PAY_LABEL: Record<PayMethod, string> = {
-  cash: "现金",
-  wechat: "微信支付",
-  alipay: "支付宝",
-  card: "银行卡",
-};
+/** 历史订单：保存一份小票快照 */
+export interface HistoryOrder {
+  id: string;
+  /** 存入历史的时间（ISO 字符串） */
+  savedAt: string;
+  data: ReceiptData;
+}
 
 export const STORAGE_KEY = "receipt-sim:v1";
+export const HISTORY_KEY = "receipt-sim:history:v1";
+export const HISTORY_LIMIT = 100;
 
 export function round2(n: number): number {
   return Math.round((n + Number.EPSILON) * 100) / 100;
@@ -77,13 +70,8 @@ export function trimQty(n: number): string {
 
 export function calcTotals(d: ReceiptData): Totals {
   const count = round2(d.items.reduce((s, it) => s + (it.qty || 0), 0));
-  const subtotal = round2(d.items.reduce((s, it) => s + round2((it.qty || 0) * (it.price || 0)), 0));
-  const discount = Math.min(Math.max(0, round2(d.discount || 0)), subtotal);
-  const due = round2(subtotal - discount);
-  const received = d.payMethod === "cash" ? Math.max(0, round2(d.cashReceived ?? due)) : due;
-  const change = d.payMethod === "cash" ? round2(Math.max(0, received - due)) : 0;
-  const short = d.payMethod === "cash" ? round2(Math.max(0, due - received)) : 0;
-  return { count, subtotal, discount, due, received, change, short };
+  const total = round2(d.items.reduce((s, it) => s + round2((it.qty || 0) * (it.price || 0)), 0));
+  return { count, total };
 }
 
 function pad(n: number, len = 2): string {
@@ -96,7 +84,7 @@ export function toLocalInput(dt: Date): string {
   )}:${pad(dt.getSeconds())}`;
 }
 
-/** 把 datetime-local 值格式化成小票上的日期时间 */
+/** 把 datetime-local 值格式化成像小票一样的日期时间 */
 export function formatDateTime(v: string): string {
   const d = new Date(v);
   if (Number.isNaN(d.getTime())) return v || "";
@@ -141,16 +129,13 @@ export function defaultData(): ReceiptData {
     orderNo: newOrderNo(now),
     datetime: toLocalInput(now),
     items: sampleItems(),
-    discount: 3.3,
-    payMethod: "cash",
-    cashReceived: 50,
     note: "",
     footer: "谢谢惠顾，欢迎再次光临",
     showBarcode: true,
   };
 }
 
-/** 新建一单：保留店铺抬头，清空商品，重新生成单号和时间 */
+/** 新建一单：保留店铺抬头与条形码设置，清空商品，重新生成单号和时间 */
 export function freshOrder(prev: ReceiptData): ReceiptData {
   const now = new Date();
   return {
@@ -158,47 +143,45 @@ export function freshOrder(prev: ReceiptData): ReceiptData {
     orderNo: newOrderNo(now),
     datetime: toLocalInput(now),
     items: [],
-    discount: 0,
-    cashReceived: null,
     note: "",
   };
 }
 
-/** 读取本地保存的数据，字段缺失或类型不对时回退到默认值 */
+/** 把存储里的数据规整成合法的 ReceiptData（旧版本遗留字段直接忽略） */
+function sanitizeData(saved: Partial<ReceiptData> | undefined | null, fallback: ReceiptData): ReceiptData {
+  const s = saved ?? {};
+  const items: Item[] = Array.isArray(s.items)
+    ? s.items
+        .filter((it) => it && typeof it.name === "string")
+        .map((it) => ({
+          id: typeof it.id === "string" ? it.id : uid(),
+          name: it.name,
+          qty: Math.max(0, parseNum(it.qty)),
+          price: Math.max(0, parseNum(it.price)),
+        }))
+    : fallback.items;
+  return {
+    storeName: typeof s.storeName === "string" ? s.storeName : fallback.storeName,
+    branch: typeof s.branch === "string" ? s.branch : fallback.branch,
+    address: typeof s.address === "string" ? s.address : fallback.address,
+    phone: typeof s.phone === "string" ? s.phone : fallback.phone,
+    cashier: typeof s.cashier === "string" ? s.cashier : fallback.cashier,
+    orderNo: typeof s.orderNo === "string" ? s.orderNo : fallback.orderNo,
+    datetime: typeof s.datetime === "string" ? s.datetime : fallback.datetime,
+    items,
+    note: typeof s.note === "string" ? s.note : fallback.note,
+    footer: typeof s.footer === "string" ? s.footer : fallback.footer,
+    showBarcode: typeof s.showBarcode === "boolean" ? s.showBarcode : fallback.showBarcode,
+  };
+}
+
+/** 读取本地保存的当前小票，字段缺失或类型不对时回退到默认值 */
 export function loadData(): ReceiptData {
   const base = defaultData();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return base;
-    const saved = JSON.parse(raw) as Partial<ReceiptData>;
-    const items: Item[] = Array.isArray(saved.items)
-      ? saved.items
-          .filter((it) => it && typeof it.name === "string")
-          .map((it) => ({
-            id: typeof it.id === "string" ? it.id : uid(),
-            name: it.name,
-            qty: Math.max(0, parseNum(it.qty)),
-            price: Math.max(0, parseNum(it.price)),
-          }))
-      : base.items;
-    const pay = saved.payMethod;
-    return {
-      storeName: typeof saved.storeName === "string" ? saved.storeName : base.storeName,
-      branch: typeof saved.branch === "string" ? saved.branch : base.branch,
-      address: typeof saved.address === "string" ? saved.address : base.address,
-      phone: typeof saved.phone === "string" ? saved.phone : base.phone,
-      cashier: typeof saved.cashier === "string" ? saved.cashier : base.cashier,
-      orderNo: typeof saved.orderNo === "string" ? saved.orderNo : base.orderNo,
-      datetime: typeof saved.datetime === "string" ? saved.datetime : base.datetime,
-      items,
-      discount: Math.max(0, parseNum(saved.discount)),
-      payMethod: pay === "cash" || pay === "wechat" || pay === "alipay" || pay === "card" ? pay : base.payMethod,
-      cashReceived:
-        saved.cashReceived === null || saved.cashReceived === undefined ? null : Math.max(0, parseNum(saved.cashReceived)),
-      note: typeof saved.note === "string" ? saved.note : base.note,
-      footer: typeof saved.footer === "string" ? saved.footer : base.footer,
-      showBarcode: typeof saved.showBarcode === "boolean" ? saved.showBarcode : base.showBarcode,
-    };
+    return sanitizeData(JSON.parse(raw) as Partial<ReceiptData>, base);
   } catch {
     return base;
   }
@@ -210,4 +193,44 @@ export function saveData(d: ReceiptData): void {
   } catch {
     /* 存储不可用时忽略，内存里仍可继续使用 */
   }
+}
+
+/** 读取历史订单（最新在前）；数据损坏的条目会被丢弃 */
+export function loadHistory(): HistoryOrder[] {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    if (!raw) return [];
+    const arr = JSON.parse(raw) as unknown;
+    if (!Array.isArray(arr)) return [];
+    const base = defaultData();
+    const list: HistoryOrder[] = [];
+    for (const entry of arr) {
+      if (!entry || typeof entry !== "object") continue;
+      const e = entry as Partial<HistoryOrder>;
+      if (!e.data || typeof e.data !== "object") continue;
+      list.push({
+        id: typeof e.id === "string" ? e.id : uid(),
+        savedAt: typeof e.savedAt === "string" ? e.savedAt : new Date().toISOString(),
+        data: sanitizeData(e.data, base),
+      });
+    }
+    return list.slice(0, HISTORY_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+export function saveHistory(list: HistoryOrder[]): void {
+  try {
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(list.slice(0, HISTORY_LIMIT)));
+  } catch {
+    /* 存储不可用时忽略 */
+  }
+}
+
+/** 把当前小票存进历史（浅拷贝一份快照），超出上限时丢弃最旧的 */
+export function pushHistory(list: HistoryOrder[], data: ReceiptData): HistoryOrder[] {
+  const snapshot: ReceiptData = { ...data, items: data.items.map((it) => ({ ...it })) };
+  const entry: HistoryOrder = { id: uid(), savedAt: new Date().toISOString(), data: snapshot };
+  return [entry, ...list].slice(0, HISTORY_LIMIT);
 }
