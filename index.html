@@ -15,7 +15,7 @@
       <header class="topbar">
         <div class="brand">
           <h1>小票机</h1>
-          <p id="topMeta" class="top-meta"></p>
+          <p id="topMeta" class="top-meta">模拟小票样式 · 自动合计金额</p>
         </div>
         <div class="top-actions">
           <button id="btnHistory" class="icon-btn" type="button" aria-label="历史订单" title="历史订单">
@@ -48,6 +48,18 @@
       <main class="workspace">
         <!-- 录入 -->
         <section id="paneEdit" class="pane pane-edit" role="tabpanel" aria-labelledby="tabEdit">
+          <section class="block block-title" aria-labelledby="hTitle">
+            <label class="title-label" for="fStoreName" id="hTitle">小票抬头</label>
+            <input
+              id="fStoreName"
+              type="text"
+              autocomplete="off"
+              maxlength="24"
+              enterkeyhint="done"
+              placeholder="输入抬头，例如：拾光便利店"
+            />
+          </section>
+
           <section class="block" aria-labelledby="hItems">
             <div class="block-head">
               <h2 id="hItems">商品 <span id="itemCount" class="count">0 件</span></h2>
@@ -157,18 +169,6 @@
         </header>
 
         <div class="set-group">
-          <h3>小票</h3>
-          <label class="switch-row" for="fShowBarcode">
-            <span class="switch-text">
-              <span class="switch-title">显示条形码</span>
-              <span class="switch-sub">按单号生成的装饰码，关闭后预览和导出的 PNG / PDF 都不再打印，单号文字仍保留</span>
-            </span>
-            <input id="fShowBarcode" type="checkbox" role="switch" />
-            <span class="switch-track" aria-hidden="true"></span>
-          </label>
-        </div>
-
-        <div class="set-group">
           <h3>应用更新</h3>
           <div class="version-row">
             <div>
@@ -189,7 +189,7 @@
 
         <div class="set-group">
           <h3>关于</h3>
-          <p class="about-text">小票机 · 模拟小票生成器。商品与单据数据只保存在本机，小票仅用于演示，票面已标注「模拟小票」。</p>
+          <p class="about-text">小票机 · 模拟小票样式与金额统计工具。抬头、商品和历史订单只保存在本机；小票仅用于演示，不是真实交易凭证。</p>
           <p class="about-link">github.com/90265boi-boop/receipt-app</p>
         </div>
       </section>

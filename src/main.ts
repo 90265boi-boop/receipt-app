@@ -7,7 +7,7 @@ import { relaunch } from "@tauri-apps/plugin-process";
 import { check, type Update } from "@tauri-apps/plugin-updater";
 import {
   calcTotals,
-  formatDateTime,
+  formatSavedAt,
   freshOrder,
   loadData,
   loadHistory,
@@ -17,8 +17,7 @@ import {
   round2,
   saveData,
   saveHistory,
-  stampForFile,
-  toLocalInput,
+  stampOf,
   trimQty,
   uid,
   yuan,
@@ -36,8 +35,8 @@ const $ = <T extends HTMLElement>(sel: string): T => {
 };
 
 const els = {
-  topMeta: $<HTMLParagraphElement>("#topMeta"),
   btnNew: $<HTMLButtonElement>("#btnNew"),
+  fStoreName: $<HTMLInputElement>("#fStoreName"),
   tabEdit: $<HTMLButtonElement>("#tabEdit"),
   tabPreview: $<HTMLButtonElement>("#tabPreview"),
   paneEdit: $<HTMLElement>("#paneEdit"),
@@ -47,7 +46,6 @@ const els = {
   itemEmpty: $<HTMLDivElement>("#itemEmpty"),
   btnAdd: $<HTMLButtonElement>("#btnAdd"),
   btnAddEmpty: $<HTMLButtonElement>("#btnAddEmpty"),
-  fShowBarcode: $<HTMLInputElement>("#fShowBarcode"),
   receiptCanvas: $<HTMLCanvasElement>("#receiptCanvas"),
   pngBtns: Array.from(document.querySelectorAll<HTMLButtonElement>(".js-png")),
   pdfBtns: Array.from(document.querySelectorAll<HTMLButtonElement>(".js-pdf")),
@@ -189,7 +187,10 @@ function previewVisible(): boolean {
 
 function render(): void {
   const t = calcTotals(data);
-  els.topMeta.textContent = `${data.orderNo || "未填单号"} · ${formatDateTime(data.datetime)}`;
+  // 抬头输入框：正在输入时不打断光标，其余时候与数据保持一致
+  if (document.activeElement !== els.fStoreName) {
+    els.fStoreName.value = data.storeName;
+  }
   renderItems(t);
   els.barTotal.textContent = yuan(t.total);
   els.barSub.textContent = `共 ${trimQty(t.count)} 件`;
@@ -214,16 +215,17 @@ function renderHistoryList(): void {
     btn.type = "button";
     btn.className = "history-row";
     btn.dataset.id = order.id;
-    btn.setAttribute("aria-label", `查看历史订单 ${order.data.orderNo}，金额 ${yuan(t.total)}`);
+    const title = order.data.storeName.trim() || "未命名抬头";
+    btn.setAttribute("aria-label", `查看历史订单 ${title}，金额 ${yuan(t.total)}`);
 
     const main = document.createElement("span");
     main.className = "history-main";
     const no = document.createElement("span");
     no.className = "history-no";
-    no.textContent = order.data.orderNo || "未填单号";
+    no.textContent = title;
     const sub = document.createElement("span");
     sub.className = "history-sub";
-    sub.textContent = `${formatDateTime(order.data.datetime)} · ${trimQty(t.count)} 件`;
+    sub.textContent = `${formatSavedAt(order.savedAt)} · ${trimQty(t.count)} 件`;
     main.append(no, sub);
 
     const amt = document.createElement("span");
@@ -254,7 +256,7 @@ function renderHistoryDetail(): void {
   const ctx = els.historyCanvas.getContext("2d");
   if (ctx) ctx.drawImage(rendered.canvas, 0, 0);
   const t = calcTotals(order.data);
-  els.historyDetailMeta.textContent = `${formatDateTime(order.data.datetime)} · ${trimQty(t.count)} 件 · 合计 ${yuan(t.total)}`;
+  els.historyDetailMeta.textContent = `${formatSavedAt(order.savedAt)} · ${trimQty(t.count)} 件 · 合计 ${yuan(t.total)}`;
 }
 
 /* ---------- 标签页、面板与 Android 返回键 ---------- */
@@ -442,9 +444,8 @@ TABLET_QUERY.addEventListener("change", () => {
   render();
 });
 
-els.fShowBarcode.checked = data.showBarcode !== false;
-els.fShowBarcode.addEventListener("change", () => {
-  data.showBarcode = els.fShowBarcode.checked;
+els.fStoreName.addEventListener("input", () => {
+  data.storeName = els.fStoreName.value;
   render();
 });
 
@@ -461,7 +462,7 @@ els.btnNew.addEventListener("click", () => {
   if (navState.sheet !== "none") navBack();
   if (navState.tab === "preview") navBack();
   render();
-  showToast(archived ? `已存入历史，新单号 ${data.orderNo}` : `已新建一单，单号 ${data.orderNo}`);
+  showToast(archived ? "已存入历史，已新建一单" : "已新建一单");
 });
 
 /* ---------- 历史订单面板 ---------- */
@@ -636,8 +637,11 @@ function setBusy(next: boolean): void {
   }
 }
 
-/** source 默认导出当前正在编辑的小票；历史详情里传入那条历史订单的快照 */
-async function exportReceipt(kind: "png" | "pdf", source: ReceiptData = data): Promise<void> {
+/**
+ * source 默认导出当前正在编辑的小票；历史详情里传入那条历史订单的快照。
+ * savedAt 用于文件名里的时间戳（历史订单用存档时间，当前小票用导出时刻）。
+ */
+async function exportReceipt(kind: "png" | "pdf", source: ReceiptData = data, savedAt?: string): Promise<void> {
   if (busy) return;
   if (source.items.length === 0) {
     showToast("还没有商品，先添加商品再导出");
@@ -647,8 +651,9 @@ async function exportReceipt(kind: "png" | "pdf", source: ReceiptData = data): P
   try {
     const rendered = renderReceipt(source);
     const bytes = kind === "png" ? await canvasToPngBytes(rendered.canvas) : await buildReceiptPdf(rendered.canvas);
-    const fileBase = sanitizeFileName(source.orderNo) || "receipt";
-    const fileName = `小票_${fileBase}_${stampForFile(source.datetime)}.${kind}`;
+    const fileBase = sanitizeFileName(source.storeName) || "小票";
+    const when = savedAt ? new Date(savedAt) : new Date();
+    const fileName = `小票_${fileBase}_${stampOf(when)}.${kind}`;
     const res = await saveReceiptFile(fileName, bytes, kind);
     if (!res) return; // 用户取消保存
     if (res.kind === "browser") {
@@ -671,11 +676,11 @@ for (const btn of els.pngBtns) btn.addEventListener("click", () => void exportRe
 for (const btn of els.pdfBtns) btn.addEventListener("click", () => void exportReceipt("pdf"));
 els.btnHistoryPng.addEventListener("click", () => {
   const order = currentHistoryOrder();
-  if (order) void exportReceipt("png", order.data);
+  if (order) void exportReceipt("png", order.data, order.savedAt);
 });
 els.btnHistoryPdf.addEventListener("click", () => {
   const order = currentHistoryOrder();
-  if (order) void exportReceipt("pdf", order.data);
+  if (order) void exportReceipt("pdf", order.data, order.savedAt);
 });
 
 /* ---------- 设置与更新 ---------- */
@@ -1060,8 +1065,6 @@ if (window.visualViewport) {
 window.addEventListener("resize", syncKeyboardInset);
 
 /* ---------- 启动 ---------- */
-
-if (!data.datetime) data.datetime = toLocalInput(new Date());
 
 history.replaceState(NAV_BASE, "");
 applyNav(NAV_BASE);

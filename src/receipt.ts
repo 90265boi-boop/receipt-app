@@ -1,4 +1,4 @@
-import { calcTotals, formatDateTime, money, trimQty, yuan, type ReceiptData } from "./model";
+import { calcTotals, money, trimQty, yuan, type ReceiptData } from "./model";
 
 /** 小票逻辑宽度（约等于 80mm 热敏纸 576 点） */
 export const RECEIPT_W = 576;
@@ -11,6 +11,7 @@ const MUTED = "#4d4d4d";
 const FONT =
   '"Consolas", "Roboto Mono", "Droid Sans Mono", "Liberation Mono", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", monospace';
 
+/** 按字符宽度折行（中文逐字折，英文尽量按词，超长词再按字符折） */
 function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
   const out: string[] = [];
   for (const para of text.split(/\r?\n/)) {
@@ -29,48 +30,11 @@ function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number
   return out.length ? out : [""];
 }
 
-function hashSeed(s: string): number {
-  let h = 2166136261 >>> 0;
-  for (let i = 0; i < s.length; i++) {
-    h ^= s.charCodeAt(i);
-    h = Math.imul(h, 16777619) >>> 0;
-  }
-  return h || 1;
-}
-
-function makeRand(seed: number): () => number {
-  let x = seed >>> 0;
-  return () => {
-    x ^= x << 13;
-    x ^= x >>> 17;
-    x ^= x << 5;
-    return (x >>> 0) / 4294967296;
-  };
-}
-
-function drawBarcode(
-  ctx: CanvasRenderingContext2D,
-  value: string,
-  cx: number,
-  top: number,
-  width: number,
-  height: number,
-): void {
-  const rand = makeRand(hashSeed(value));
-  const start = Math.round(cx - width / 2);
-  const end = start + width;
-  let x = start;
-  ctx.fillStyle = INK;
-  while (x < end - 2) {
-    const barW = 2 + Math.floor(rand() * 5);
-    const w = Math.min(barW, end - x);
-    if (w < 1) break;
-    ctx.fillRect(x, top, w, height);
-    x += w + 2 + Math.floor(rand() * 4);
-  }
-}
-
-/** 按当前数据绘制整张小票，返回需要的逻辑高度 */
+/**
+ * 按当前数据绘制整张小票，返回需要的逻辑高度。
+ * 票面只有：抬头（可编辑）→ 商品明细 → 商品数量 + 金额。
+ * record=false 时只测量高度、不真正落笔。
+ */
 function paint(ctx: CanvasRenderingContext2D, d: ReceiptData, record: boolean): number {
   const t = calcTotals(d);
   const left = PAD;
@@ -115,40 +79,27 @@ function paint(ctx: CanvasRenderingContext2D, d: ReceiptData, record: boolean): 
     }
     y += gapAfter;
   };
-  const centered = (text: string, size: number, weight: number, lh: number, color: string) => {
-    font(size, weight);
-    ctx.fillStyle = color;
-    for (const line of wrapLines(ctx, text, span)) {
-      y += lh;
-      put(line, cx, "center");
-    }
-    ctx.fillStyle = INK;
-  };
-  const kv = (label: string, value: string, size = 24, weight = 400, lh = 38, valueWeight = weight) => {
+  const kv = (label: string, value: string, size = 22, weight = 400, lh = 36) => {
     y += lh;
     font(size, weight);
     put(label, left, "left");
-    font(size, valueWeight);
     put(value, right, "right");
   };
 
   ctx.fillStyle = INK;
   ctx.textBaseline = "alphabetic";
 
-  // ---- 抬头 ----
-  if (d.storeName.trim()) centered(d.storeName.trim(), 40, 700, 54, INK);
-  if (d.branch.trim()) centered(d.branch.trim(), 25, 600, 38, INK);
-  if (d.address.trim()) centered(d.address.trim(), 21, 400, 30, MUTED);
-  if (d.phone.trim()) centered(`电话：${d.phone.trim()}`, 21, 400, 30, MUTED);
+  // ---- 抬头（可在开单页编辑；留空则不打印） ----
+  const title = d.storeName.trim();
+  if (title) {
+    font(42, 700);
+    for (const line of wrapLines(ctx, title, span)) {
+      y += 56;
+      put(line, cx, "center");
+    }
+  }
 
-  dash(14, 22);
-
-  // ---- 单据信息 ----
-  kv("单号", d.orderNo.trim(), 22, 400, 36, 600);
-  kv("时间", formatDateTime(d.datetime), 22, 400, 36);
-  if (d.cashier.trim()) kv("收银员", d.cashier.trim(), 22, 400, 36);
-
-  dash(10, 20);
+  dash(title ? 16 : 0, 18);
   rule(0, 0);
 
   // ---- 商品表头 ----
@@ -193,48 +144,11 @@ function paint(ctx: CanvasRenderingContext2D, d: ReceiptData, record: boolean): 
     ctx.fillStyle = INK;
   }
 
-  // ---- 合计：只有件数和金额，没有收银/支付逻辑 ----
+  // ---- 合计：只有件数和金额 ----
   dash(12, 22);
   kv("商品数量", `${trimQty(t.count)} 件`, 22, 400, 36);
   y += 4;
   kv("金额", yuan(t.total), 34, 700, 54);
-
-  // ---- 备注 ----
-  if (d.note.trim()) {
-    dash(14, 16);
-    font(19, 400);
-    ctx.fillStyle = MUTED;
-    y += 28;
-    put("备注", left, "left");
-    ctx.fillStyle = INK;
-    font(22, 400);
-    for (const line of wrapLines(ctx, d.note.trim(), span)) {
-      y += 32;
-      put(line, left, "left");
-    }
-  }
-
-  // ---- 底部寄语 ----
-  if (d.footer.trim()) {
-    dash(14, 14);
-    centered(d.footer.trim(), 26, 700, 38, INK);
-  }
-
-  y += 26;
-  centered("模拟小票 · 非真实交易凭证", 18, 400, 28, MUTED);
-
-  // ---- 条形码（根据单号生成的装饰码，可在设置里关闭；单号文字始终保留） ----
-  if (d.orderNo.trim()) {
-    if (d.showBarcode !== false) {
-      y += 10;
-      if (record) drawBarcode(ctx, d.orderNo.trim(), cx, y, 400, 56);
-      y += 56 + 28;
-    } else {
-      y += 26;
-    }
-    font(21, 600);
-    put(d.orderNo.trim(), cx, "center");
-  }
 
   return Math.ceil(y + PAD);
 }

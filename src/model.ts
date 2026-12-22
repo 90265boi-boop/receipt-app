@@ -5,20 +5,11 @@ export interface Item {
   price: number;
 }
 
+/** 一张小票：只有可编辑的抬头 + 商品明细，金额由商品自动汇总 */
 export interface ReceiptData {
+  /** 小票抬头（店名），可在开单页直接编辑 */
   storeName: string;
-  branch: string;
-  address: string;
-  phone: string;
-  cashier: string;
-  orderNo: string;
-  /** datetime-local 值，形如 2026-12-22T14:30:05 */
-  datetime: string;
   items: Item[];
-  note: string;
-  footer: string;
-  /** 是否在小票底部打印条形码（装饰码，按单号生成） */
-  showBarcode: boolean;
 }
 
 export interface Totals {
@@ -27,7 +18,7 @@ export interface Totals {
   total: number;
 }
 
-/** 历史订单：保存一份小票快照 */
+/** 历史订单：保存一份小票快照及存档时间 */
 export interface HistoryOrder {
   id: string;
   /** 存入历史的时间（ISO 字符串） */
@@ -78,31 +69,18 @@ function pad(n: number, len = 2): string {
   return String(n).padStart(len, "0");
 }
 
-export function toLocalInput(dt: Date): string {
-  return `${dt.getFullYear()}-${pad(dt.getMonth() + 1)}-${pad(dt.getDate())}T${pad(dt.getHours())}:${pad(
-    dt.getMinutes(),
-  )}:${pad(dt.getSeconds())}`;
+/** 日期 → "YYYY-MM-DD HH:mm"（历史订单列表 / 详情用） */
+export function formatSavedAt(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso || "";
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
 }
 
-/** 把 datetime-local 值格式化成像小票一样的日期时间 */
-export function formatDateTime(v: string): string {
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) return v || "";
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(
-    d.getMinutes(),
-  )}:${pad(d.getSeconds())}`;
-}
-
-export function stampForFile(v: string): string {
-  const d = new Date(v);
-  if (Number.isNaN(d.getTime())) return "receipt";
-  return `${d.getFullYear()}${pad(d.getMonth() + 1)}${pad(d.getDate())}-${pad(d.getHours())}${pad(d.getMinutes())}`;
-}
-
-export function newOrderNo(now = new Date()): string {
-  const date = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
-  const seq = pad(Math.floor(Math.random() * 9000) + 1000, 4);
-  return `${date}-${seq}`;
+/** 日期 → "YYYYMMDD-HHmm"（导出文件名用） */
+export function stampOf(date: Date): string {
+  return `${date.getFullYear()}${pad(date.getMonth() + 1)}${pad(date.getDate())}-${pad(date.getHours())}${pad(
+    date.getMinutes(),
+  )}`;
 }
 
 export function uid(): string {
@@ -119,31 +97,17 @@ export function sampleItems(): Item[] {
 }
 
 export function defaultData(): ReceiptData {
-  const now = new Date();
   return {
     storeName: "拾光便利店",
-    branch: "中山路店",
-    address: "中山路 88 号 1 层",
-    phone: "021-5550 1234",
-    cashier: "小周",
-    orderNo: newOrderNo(now),
-    datetime: toLocalInput(now),
     items: sampleItems(),
-    note: "",
-    footer: "谢谢惠顾，欢迎再次光临",
-    showBarcode: true,
   };
 }
 
-/** 新建一单：保留店铺抬头与条形码设置，清空商品，重新生成单号和时间 */
+/** 新建一单：保留抬头，清空商品 */
 export function freshOrder(prev: ReceiptData): ReceiptData {
-  const now = new Date();
   return {
-    ...prev,
-    orderNo: newOrderNo(now),
-    datetime: toLocalInput(now),
+    storeName: prev.storeName,
     items: [],
-    note: "",
   };
 }
 
@@ -162,16 +126,7 @@ function sanitizeData(saved: Partial<ReceiptData> | undefined | null, fallback: 
     : fallback.items;
   return {
     storeName: typeof s.storeName === "string" ? s.storeName : fallback.storeName,
-    branch: typeof s.branch === "string" ? s.branch : fallback.branch,
-    address: typeof s.address === "string" ? s.address : fallback.address,
-    phone: typeof s.phone === "string" ? s.phone : fallback.phone,
-    cashier: typeof s.cashier === "string" ? s.cashier : fallback.cashier,
-    orderNo: typeof s.orderNo === "string" ? s.orderNo : fallback.orderNo,
-    datetime: typeof s.datetime === "string" ? s.datetime : fallback.datetime,
     items,
-    note: typeof s.note === "string" ? s.note : fallback.note,
-    footer: typeof s.footer === "string" ? s.footer : fallback.footer,
-    showBarcode: typeof s.showBarcode === "boolean" ? s.showBarcode : fallback.showBarcode,
   };
 }
 
