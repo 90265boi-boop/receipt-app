@@ -313,18 +313,24 @@ fieldset {
   display: none;
 }
 
+.item-list li {
+  display: flex;
+  align-items: stretch;
+}
+
 .item-list li + li {
   border-top: 1px solid var(--line);
 }
 
 .item-row {
+  flex: 1 1 auto;
+  min-width: 0;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto 20px;
   align-items: center;
   gap: 10px;
-  width: 100%;
   min-height: 64px;
-  padding: 11px 14px;
+  padding: 11px 4px 11px 14px;
   border: 0;
   background: transparent;
   text-align: left;
@@ -332,6 +338,34 @@ fieldset {
 
 .item-row:active {
   background: var(--bg);
+}
+
+/* 右侧删除按钮：整行高、宽 48px 的触控区，垃圾桶单色图标 */
+.item-del {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink-3);
+}
+
+.item-del svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.item-del:active {
+  background: #fdf3f0;
+  color: var(--danger);
 }
 
 .item-main {

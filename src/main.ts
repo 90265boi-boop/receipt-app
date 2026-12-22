@@ -167,7 +167,23 @@ function renderItems(t: ReturnType<typeof calcTotals>): void {
     icon.append(path);
 
     btn.append(main, amt, icon);
-    li.append(btn);
+
+    // 右侧独立的删除按钮：不进入编辑面板，点一下直接删掉这一行
+    const del = document.createElement("button");
+    del.type = "button";
+    del.className = "item-del";
+    del.dataset.id = it.id;
+    del.setAttribute("aria-label", `删除 ${it.name}`);
+    del.title = "删除";
+    const trash = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    trash.setAttribute("viewBox", "0 0 24 24");
+    trash.setAttribute("aria-hidden", "true");
+    const trashPath = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    trashPath.setAttribute("d", "M4 7h16M9.5 7V5h5v2M6.5 7l.8 12.5h9.4L17.5 7M10 11v5M14 11v5");
+    trash.append(trashPath);
+    del.append(trash);
+
+    li.append(btn, del);
     frag.append(li);
   }
   els.itemList.append(frag);
@@ -565,7 +581,20 @@ els.qtyPlus.addEventListener("click", () => {
 });
 
 els.itemList.addEventListener("click", (ev) => {
-  const row = (ev.target as HTMLElement).closest<HTMLButtonElement>(".item-row");
+  const target = ev.target as HTMLElement;
+
+  // 行右侧的删除按钮：直接删除，不需要先打开编辑面板
+  const del = target.closest<HTMLButtonElement>(".item-del");
+  if (del?.dataset.id) {
+    const item = data.items.find((it) => it.id === del.dataset.id);
+    if (!item) return;
+    data.items = data.items.filter((it) => it.id !== del.dataset.id);
+    render();
+    showToast(`已删除「${item.name}」`);
+    return;
+  }
+
+  const row = target.closest<HTMLButtonElement>(".item-row");
   if (!row?.dataset.id) return;
   const item = data.items.find((it) => it.id === row.dataset.id);
   if (item) openSheet(item);

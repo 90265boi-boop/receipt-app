@@ -87,19 +87,11 @@ export function uid(): string {
   return Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
 }
 
-export function sampleItems(): Item[] {
-  return [
-    { id: uid(), name: "农夫山泉 饮用天然水 550ml", qty: 2, price: 2 },
-    { id: uid(), name: "北海道牛乳风味软面包（原味 120g）", qty: 1, price: 8.5 },
-    { id: uid(), name: "全麦吐司", qty: 1, price: 12.8 },
-    { id: uid(), name: "手冲拿铁（大杯）", qty: 1, price: 18 },
-  ];
-}
-
+/** 首次打开时的默认小票：只有默认抬头，不带任何示例商品 */
 export function defaultData(): ReceiptData {
   return {
     storeName: "拾光便利店",
-    items: sampleItems(),
+    items: [],
   };
 }
 
