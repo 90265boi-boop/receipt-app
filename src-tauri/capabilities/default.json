@@ -5,6 +5,7 @@
   "windows": ["main"],
   "permissions": [
     "core:default",
+    "core:app:allow-exit",
     "dialog:allow-save",
     "os:allow-platform",
     "updater:default",

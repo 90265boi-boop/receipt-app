@@ -1,5 +1,5 @@
 ﻿import "./style.css";
-import { getVersion } from "@tauri-apps/api/app";
+import { exit, getVersion, onBackButtonPress } from "@tauri-apps/api/app";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { platform } from "@tauri-apps/plugin-os";
@@ -256,6 +256,7 @@ interface NavState {
 }
 
 const NAV_BASE: NavState = { __receiptNav: true, tab: "edit", sheet: "none" };
+const LAST_TAB_KEY = "receipt-sim:last-tab";
 
 // 本地导航栈与浏览器 history 一一对应：底层是开单首页，
 // 打开小票预览 / 商品面板 / 设置面板时各压入一条记录。
@@ -333,6 +334,14 @@ function applyNav(next: NavState): void {
   els.barExport.hidden = !preview;
   if (preview) renderPreview();
   if (tabChanged && !anySheet) window.scrollTo({ top: 0 });
+  if (tabChanged) {
+    // 记住停留的页面：应用在后台被系统回收后，从多任务切回来仍回到这一页
+    try {
+      localStorage.setItem(LAST_TAB_KEY, next.tab);
+    } catch {
+      /* 存储不可用时忽略 */
+    }
+  }
 }
 
 /** 进入下一层界面（小票预览 / 商品面板 / 设置面板） */
@@ -956,6 +965,34 @@ els.settingsBackdrop.addEventListener("click", closeSettings);
 els.btnCheckUpdate.addEventListener("click", () => void handleCheckUpdate());
 els.btnInstallUpdate.addEventListener("click", () => void handleInstallUpdate());
 
+/* ---------- Android 三键 / 手势返回键 ---------- */
+
+// 接管系统返回键（Tauri 官方 onBackButtonPress），不再依赖 WebView 的 canGoBack 判断：
+// - 设置面板打开 → 关闭设置，回到打开前的页面
+// - 商品面板打开 → 关闭商品面板
+// - 在小票预览 → 回到开单
+// - 已在开单首页 → 与系统一致：退出应用（结束任务回到桌面，数据已实时保存）
+function handleAndroidBack(): void {
+  if (navState.sheet !== "none" || navState.tab !== "edit") {
+    navBack();
+    return;
+  }
+  void exit(0).catch((err) => {
+    console.warn("退出应用失败", err);
+  });
+}
+
+async function setupAndroidBackHandler(): Promise<void> {
+  if (!isTauri()) return;
+  const plat = await detectPlatform();
+  if (plat !== "android") return;
+  try {
+    await onBackButtonPress(() => handleAndroidBack());
+  } catch (err) {
+    console.warn("注册 Android 返回键监听失败，退回 WebView 默认返回行为", err);
+  }
+}
+
 /* ---------- 软键盘避让 ---------- */
 
 // Android 全面屏（edge-to-edge）下键盘弹出不会压缩布局视口，
@@ -983,4 +1020,14 @@ applyNav(NAV_BASE);
 syncKeyboardInset();
 resetUpdateBox();
 void refreshVersionLabel();
+void setupAndroidBackHandler();
 render();
+
+// 回到上次停留的页面（例如在「小票预览」时按了主页键，系统回收进程后再从多任务切回来）
+try {
+  if (localStorage.getItem(LAST_TAB_KEY) === "preview") {
+    goNav({ tab: "preview", sheet: "none" });
+  }
+} catch {
+  /* 存储不可用时忽略 */
+}
