@@ -73,10 +73,11 @@
 ## 应用内更新的实现说明
 
 - **Android**：`tauri-plugin-updater` 官方插件目前只支持 Windows / macOS / Linux，所以 Android 走自带的更新通道：
-  1. Rust 命令 `fetch_text` 拉取 `latest.json`（避开 WebView 跨域）；
-  2. 前端比较版本号，发现新版本后显示更新说明；
-  3. Rust 命令 `download_apk`（ureq + rustls）把 APK 下载到应用缓存目录，边下边回报 `update-progress` 事件，并用清单里的 `sha256` 校验，校验失败会自动删除；
+  1. Rust 命令 `fetch_text` 请求 GitHub API 的 `releases/latest`（`https://api.github.com/repos/90265boi-boop/receipt-app/releases/latest`，20 秒超时，避开 WebView 跨域）。选它而不是直接下 `latest.json` 是因为 `api.github.com` 在直连 `github.com` 不稳定的网络下通常仍可访问，而且 Release 资源自带 `digest`（`sha256:...`）与 API 下载地址；
+  2. 前端比较 `tag_name` 与当前版本，发现新版本后显示 release notes；
+  3. Rust 命令 `download_apk`（ureq + rustls，带 `Accept: application/octet-stream` 跟随 302 到 CDN）把 APK 下载到应用缓存目录，边下边回报 `update-progress` 事件；下载完成后用 API 给出的 `sha256` 校验，不一致会自动删除文件；
   4. 通过 `MainActivity.onWebViewCreate` 注入的 `ReceiptAndroid.installApk(path)` 桥接，用 `FileProvider` 把缓存里的 APK 交给系统安装器（`REQUEST_INSTALL_PACKAGES` 权限已声明）。
+- **`latest.json`** 仍会随每个 Release 上传：给桌面端 `tauri-plugin-updater`、静态镜像或未来的其他渠道使用，Android 当前不依赖它。
 - **桌面**（Windows / macOS / Linux）：继续使用 `tauri-plugin-updater` + `latest.json` 的 `platforms` 字段（尚未发布桌面版，字段暂为空）。
 
 ### HyperOS / MIUI 上的更新提示

@@ -104,7 +104,9 @@ npx tauri android build --target aarch64 x86_64 --apk --ci
 - 发现新版本 → 显示更新说明 → 「下载并安装」→ 进度条 → 「继续安装 → 安装」（系统安装器）→ 应用被替换
 - 已是最新 → 显示「已是最新版本」
 
-实现：Android 走自带通道（拉取 Release 里的 `latest.json` → 比对版本 → 下载 APK 到缓存并校验 SHA-256 → `FileProvider` 调起系统安装器），桌面端走官方 `tauri-plugin-updater`。细节和 HyperOS 的安装确认提示见 [RELEASE.md](./RELEASE.md#应用内更新的实现说明)。
+实现：Android 走自带通道（用 GitHub API 读取最新 Release → 比对版本 → 下载 APK 到缓存并校验 SHA-256 → `FileProvider` 调起系统安装器），桌面端走官方 `tauri-plugin-updater`。细节和 HyperOS 的安装确认提示见 [RELEASE.md](./RELEASE.md#应用内更新的实现说明)。
+
+> 网络提示：检查更新与下载都访问 `api.github.com` / GitHub 的 CDN。在直连 GitHub 受限的网络下，如果提示检查超时，请换用可访问 GitHub 的网络或代理后重试；应用在 20 秒内没有响应会明确报错，不会一直卡在「检查中」。
 
 ## Android 适配（HyperOS / 三键导航 / 全面屏）
 

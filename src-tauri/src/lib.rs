@@ -1,5 +1,6 @@
 use std::fs::File;
 use std::io::{Read, Write};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, Manager};
@@ -10,12 +11,23 @@ struct UpdateProgress {
     total: u64,
 }
 
-/// 拉取更新清单（latest.json）等文本内容。放在 Rust 侧请求，避开 WebView 的跨域限制。
+fn build_agent(global_timeout: Option<Duration>) -> ureq::Agent {
+    let mut builder = ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .user_agent("ReceiptSim-Updater");
+    if let Some(t) = global_timeout {
+        builder = builder.timeout_global(Some(t));
+    }
+    builder.build().into()
+}
+
+/// 拉取 GitHub Release 信息等文本内容。放在 Rust 侧请求，避开 WebView 的跨域限制，并带 20 秒超时。
 #[tauri::command]
 fn fetch_text(url: String) -> Result<String, String> {
-    let mut resp = ureq::get(&url)
-        .header("User-Agent", "ReceiptSim-Updater")
-        .header("Accept", "application/json")
+    let agent = build_agent(Some(Duration::from_secs(20)));
+    let mut resp = agent
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
         .call()
         .map_err(|e| format!("请求失败：{e}"))?;
     if resp.status() != 200 {
@@ -53,8 +65,11 @@ async fn download_apk(
     let expected = expected_sha256.trim().to_ascii_lowercase();
 
     tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
-        let mut resp = ureq::get(&url)
-            .header("User-Agent", "ReceiptSim-Updater")
+        let agent = build_agent(None);
+        // GitHub API 的资源地址需要 Accept: application/octet-stream 才会返回二进制并 302 到 CDN
+        let mut resp = agent
+            .get(&url)
+            .header("Accept", "application/octet-stream")
             .call()
             .map_err(|e| format!("下载失败：{e}"))?;
         if resp.status() != 200 {

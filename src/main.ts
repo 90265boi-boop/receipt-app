@@ -615,9 +615,27 @@ for (const btn of els.pdfBtns) btn.addEventListener("click", () => void exportRe
 
 /* ---------- 设置与更新 ---------- */
 
-/** GitHub Release 上的更新清单（与桌面端 tauri-plugin-updater 的端点相同） */
-const UPDATE_MANIFEST_URL =
-  "https://github.com/90265boi-boop/receipt-app/releases/latest/download/latest.json";
+/**
+ * Android 的更新检查走 GitHub API：api.github.com 在直连 github.com 不稳定的网络下通常仍可访问，
+ * 且 Release 资源自带 sha256 摘要与下载地址。同一个 Release 里也附带 latest.json，
+ * 供桌面端 tauri-plugin-updater 与静态镜像使用。
+ */
+const UPDATE_API_URL = "https://api.github.com/repos/90265boi-boop/receipt-app/releases/latest";
+
+interface GithubReleaseAsset {
+  name: string;
+  size?: number;
+  digest?: string | null;
+  url: string;
+}
+
+interface GithubRelease {
+  tag_name?: string;
+  body?: string;
+  draft?: boolean;
+  prerelease?: boolean;
+  assets?: GithubReleaseAsset[];
+}
 
 interface AndroidUpdateInfo {
   version: string;
@@ -705,12 +723,12 @@ function resetUpdateBox(): void {
   pendingAndroid = null;
 }
 
-/** Android：读取 GitHub Release 的 latest.json，与当前版本比较 */
+/** Android：读取 GitHub 最新 Release，与当前版本比较 */
 async function checkAndroidUpdate(): Promise<void> {
   await refreshVersionLabel();
   let raw: string;
   try {
-    raw = await invoke<string>("fetch_text", { url: UPDATE_MANIFEST_URL });
+    raw = await invoke<string>("fetch_text", { url: UPDATE_API_URL });
   } catch (err) {
     const msg = errorText(err);
     if (msg.includes("404")) {
@@ -719,16 +737,22 @@ async function checkAndroidUpdate(): Promise<void> {
     }
     throw err;
   }
-  const info = JSON.parse(raw) as Partial<AndroidUpdateInfo>;
-  if (!info.version || !info.apk_url || !info.sha256) {
-    throw new Error("更新清单格式不正确");
-  }
-  const manifest = info as AndroidUpdateInfo;
+
+  const release = JSON.parse(raw) as GithubRelease;
+  const version = (release.tag_name ?? "").replace(/^v/i, "");
+  const assets = release.assets ?? [];
+  const apk =
+    assets.find((a) => a.name.endsWith(".apk") && a.name.includes("universal")) ??
+    assets.find((a) => a.name.endsWith(".apk"));
+  if (!version || !apk) throw new Error("发布页里没有找到 APK 安装包");
+  const digest = (apk.digest ?? "").replace(/^sha256:/i, "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(digest)) throw new Error("发布资源缺少 SHA-256 校验值");
+
   const current = currentVersion || (await getVersion());
-  if (compareVersions(manifest.version, current) > 0) {
-    pendingAndroid = manifest;
-    setUpdateStatus(`发现新版本 v${manifest.version}`);
-    const notes = (manifest.notes ?? "").trim();
+  if (compareVersions(version, current) > 0) {
+    pendingAndroid = { version, notes: release.body ?? "", apk_url: apk.url, sha256: digest, size: apk.size };
+    setUpdateStatus(`发现新版本 v${version}`);
+    const notes = (release.body ?? "").trim();
     if (notes) {
       els.updateNotes.textContent = notes;
       els.updateNotes.hidden = false;
