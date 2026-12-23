@@ -95,7 +95,9 @@ const els = {
   updateNotes: $<HTMLParagraphElement>("#updateNotes"),
   updateProgress: $<HTMLDivElement>("#updateProgress"),
   updateBar: $<HTMLSpanElement>("#updateBar"),
+  updateProgressText: $<HTMLParagraphElement>("#updateProgressText"),
   btnInstallUpdate: $<HTMLButtonElement>("#btnInstallUpdate"),
+  btnBrowserUpdate: $<HTMLButtonElement>("#btnBrowserUpdate"),
 };
 
 const TABLET_QUERY = window.matchMedia("(min-width: 960px)");
@@ -720,12 +722,17 @@ els.btnHistoryPdf.addEventListener("click", () => {
  * 供桌面端 tauri-plugin-updater 与静态镜像使用。
  */
 const UPDATE_API_URL = "https://api.github.com/repos/90265boi-boop/receipt-app/releases/latest";
+/** 应用内下载太慢 / 失败时，用系统浏览器打开的兜底地址 */
+const RELEASES_PAGE_URL = "https://github.com/90265boi-boop/receipt-app/releases/latest";
 
 interface GithubReleaseAsset {
   name: string;
   size?: number;
   digest?: string | null;
+  /** API 资源地址（需要 Accept: application/octet-stream 才会返回二进制并 302 到 CDN） */
   url: string;
+  /** 浏览器可直接下载的地址（github.com/.../releases/download/...） */
+  browser_download_url?: string;
 }
 
 interface GithubRelease {
@@ -741,16 +748,23 @@ interface AndroidUpdateInfo {
   notes?: string;
   pub_date?: string;
   apk_url: string;
+  /** 浏览器下载地址，作为应用内下载的兜底 */
+  browser_url?: string;
   sha256: string;
   size?: number;
 }
 
 interface ReceiptAndroidBridge {
   installApk(path: string): boolean;
+  canInstallPackages?(): boolean;
+  openInstallPermissionSettings?(): boolean;
+  openUrl?(url: string): boolean;
 }
 
 let pendingUpdate: Update | null = null;
 let pendingAndroid: AndroidUpdateInfo | null = null;
+/** 当前「用浏览器打开」按钮要打开的地址；为空则隐藏按钮 */
+let browserFallbackUrl: string | null = null;
 let currentVersion = "";
 let updateChecking = false;
 let updateInstalling = false;
@@ -801,6 +815,24 @@ function setUpdateStatus(text: string, kind: "" | "ok" | "err" = ""): void {
   els.updateStatus.dataset.kind = kind;
 }
 
+function androidBridge(): ReceiptAndroidBridge | undefined {
+  return (window as unknown as { ReceiptAndroid?: ReceiptAndroidBridge }).ReceiptAndroid;
+}
+
+/** 设置并显示 / 隐藏「用浏览器打开下载链接」兜底按钮 */
+function setBrowserFallback(url: string | null): void {
+  const bridge = androidBridge();
+  browserFallbackUrl = url && typeof bridge?.openUrl === "function" ? url : null;
+  els.btnBrowserUpdate.hidden = !browserFallbackUrl;
+}
+
+function hideProgress(): void {
+  els.updateProgress.hidden = true;
+  els.updateBar.style.width = "0%";
+  els.updateProgressText.hidden = true;
+  els.updateProgressText.textContent = "";
+}
+
 function setInstallBusy(next: boolean): void {
   els.btnInstallUpdate.disabled = next;
   els.btnCheckUpdate.disabled = next || updateChecking;
@@ -810,8 +842,7 @@ function resetUpdateBox(): void {
   els.updateBox.hidden = true;
   els.updateNotes.hidden = true;
   els.updateNotes.textContent = "";
-  els.updateProgress.hidden = true;
-  els.updateBar.style.width = "0%";
+  hideProgress();
   els.btnInstallUpdate.hidden = true;
   els.btnInstallUpdate.disabled = false;
   els.btnInstallUpdate.textContent = "下载并安装";
@@ -820,6 +851,7 @@ function resetUpdateBox(): void {
   updateChecking = false;
   updateInstalling = false;
   pendingAndroid = null;
+  setBrowserFallback(null);
 }
 
 /** Android：读取 GitHub 最新 Release，与当前版本比较 */
@@ -849,7 +881,15 @@ async function checkAndroidUpdate(): Promise<void> {
 
   const current = currentVersion || (await getVersion());
   if (compareVersions(version, current) > 0) {
-    pendingAndroid = { version, notes: release.body ?? "", apk_url: apk.url, sha256: digest, size: apk.size };
+    const browserUrl = apk.browser_download_url || RELEASES_PAGE_URL;
+    pendingAndroid = {
+      version,
+      notes: release.body ?? "",
+      apk_url: apk.url,
+      browser_url: browserUrl,
+      sha256: digest,
+      size: apk.size,
+    };
     setUpdateStatus(`发现新版本 v${version}`);
     const notes = (release.body ?? "").trim();
     if (notes) {
@@ -857,8 +897,12 @@ async function checkAndroidUpdate(): Promise<void> {
       els.updateNotes.hidden = false;
     }
     els.btnInstallUpdate.hidden = false;
+    els.btnInstallUpdate.textContent = "下载并安装";
+    els.btnInstallUpdate.disabled = false;
+    setBrowserFallback(browserUrl);
   } else {
     setUpdateStatus("已是最新版本", "ok");
+    setBrowserFallback(null);
   }
 }
 
@@ -876,6 +920,8 @@ async function handleCheckUpdate(): Promise<void> {
   els.btnInstallUpdate.hidden = true;
   els.updateNotes.hidden = true;
   els.updateProgress.hidden = true;
+  hideProgress();
+  setBrowserFallback(null);
   setUpdateStatus("正在检查更新…");
 
   try {
@@ -901,7 +947,14 @@ async function handleCheckUpdate(): Promise<void> {
     }
   } catch (err) {
     console.error(err);
-    setUpdateStatus(`检查更新失败：${errorText(err)}`, "err");
+    const detail = errorText(err);
+    if (currentPlatform === "android") {
+      // 检查失败时也给一个浏览器兜底入口，避免卡在 GitHub API 不可用
+      setUpdateStatus(`检查更新失败：${detail}`, "err");
+      setBrowserFallback(RELEASES_PAGE_URL);
+    } else {
+      setUpdateStatus(`检查更新失败：${detail}`, "err");
+    }
   } finally {
     updateChecking = false;
     els.btnCheckUpdate.disabled = false;
@@ -909,8 +962,21 @@ async function handleCheckUpdate(): Promise<void> {
   }
 }
 
+const mb = (bytes: number): string => (bytes / 1048576).toFixed(1);
+
 /** Android：下载带进度与 SHA-256 校验的 APK，再调起系统安装界面 */
 async function installAndroidUpdate(info: AndroidUpdateInfo): Promise<void> {
+  if (updateInstalling) return;
+  const bridge = androidBridge();
+
+  // HyperOS / Android 8+ 默认不允许普通应用安装 APK：先检查「安装未知应用」授权，
+  // 没打开就带用户去本应用的开关页，授权后返回再点一次「下载并安装」，避免下载完才被拦。
+  if (bridge && typeof bridge.canInstallPackages === "function" && !bridge.canInstallPackages()) {
+    setUpdateStatus("需要先允许「小票机」安装未知应用：在打开的设置页打开开关，返回后再点「下载并安装」", "err");
+    if (typeof bridge.openInstallPermissionSettings === "function") bridge.openInstallPermissionSettings();
+    return;
+  }
+
   updateInstalling = true;
   setInstallBusy(true);
   els.btnInstallUpdate.textContent = "准备下载…";
@@ -920,6 +986,12 @@ async function installAndroidUpdate(info: AndroidUpdateInfo): Promise<void> {
 
   let total = info.size ?? 0;
   let unlisten: (() => void) | null = null;
+  const paintProgressText = (downloaded: number) => {
+    els.updateProgressText.hidden = false;
+    els.updateProgressText.textContent =
+      total > 0 ? `已下载 ${mb(downloaded)} MB / ${mb(total)} MB` : `已下载 ${mb(downloaded)} MB`;
+  };
+  paintProgressText(0);
 
   try {
     unlisten = await listen<{ downloaded: number; total: number }>("update-progress", (ev) => {
@@ -929,6 +1001,7 @@ async function installAndroidUpdate(info: AndroidUpdateInfo): Promise<void> {
       els.updateBar.style.width = `${pct}%`;
       els.updateProgress.setAttribute("aria-valuenow", String(pct));
       els.btnInstallUpdate.textContent = total > 0 ? `正在下载 ${pct}%` : "正在下载…";
+      paintProgressText(downloaded);
     });
 
     const fileName = `ReceiptSim_${info.version.replace(/[^\w.-]/g, "_")}.apk`;
@@ -939,26 +1012,29 @@ async function installAndroidUpdate(info: AndroidUpdateInfo): Promise<void> {
     });
     els.updateBar.style.width = "100%";
     els.updateProgress.setAttribute("aria-valuenow", "100");
+    els.updateProgressText.textContent = "下载完成，正在校验安装包…";
     els.btnInstallUpdate.textContent = "正在调起安装…";
 
-    const bridge = (window as unknown as { ReceiptAndroid?: ReceiptAndroidBridge }).ReceiptAndroid;
     const launched = bridge && typeof bridge.installApk === "function" ? bridge.installApk(path) : false;
     if (!launched) throw new Error("无法调起系统安装界面");
 
     pendingAndroid = null;
     updateInstalling = false;
-    els.updateProgress.hidden = true;
+    hideProgress();
     els.btnInstallUpdate.hidden = true;
     els.btnCheckUpdate.disabled = false;
+    setBrowserFallback(null);
     setUpdateStatus("安装包已下载并通过校验，请在系统安装界面点「继续安装」→「安装」完成更新", "ok");
   } catch (err) {
     console.error(err);
     updateInstalling = false;
     pendingAndroid = null;
-    els.updateProgress.hidden = true;
+    hideProgress();
     els.btnInstallUpdate.textContent = "重新检查更新";
     els.btnInstallUpdate.hidden = false;
     setInstallBusy(false);
+    // 下载失败 / 超时：保留浏览器兜底入口
+    setBrowserFallback(info.browser_url ?? RELEASES_PAGE_URL);
     setUpdateStatus(`更新失败：${errorText(err)}`, "err");
   } finally {
     unlisten?.();
@@ -981,6 +1057,7 @@ async function handleInstallUpdate(): Promise<void> {
   setInstallBusy(true);
   els.btnInstallUpdate.textContent = "准备下载…";
   els.updateProgress.hidden = false;
+  els.updateProgressText.hidden = true;
   els.updateProgress.setAttribute("aria-valuenow", "0");
   els.updateBar.style.width = "0%";
 
@@ -1047,6 +1124,13 @@ els.settingsDone.addEventListener("click", closeSettings);
 els.settingsBackdrop.addEventListener("click", closeSettings);
 els.btnCheckUpdate.addEventListener("click", () => void handleCheckUpdate());
 els.btnInstallUpdate.addEventListener("click", () => void handleInstallUpdate());
+els.btnBrowserUpdate.addEventListener("click", () => {
+  const bridge = androidBridge();
+  if (!browserFallbackUrl || typeof bridge?.openUrl !== "function") return;
+  const ok = bridge.openUrl(browserFallbackUrl);
+  if (ok) showToast("已用浏览器打开下载链接：下载完成后点安装即可覆盖升级", 3600);
+  else showToast("无法打开浏览器，请手动访问 GitHub Releases 页面");
+});
 
 /* ---------- Android 三键 / 手势返回键 ---------- */
 

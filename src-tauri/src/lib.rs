@@ -21,6 +21,26 @@ fn build_agent(global_timeout: Option<Duration>) -> ureq::Agent {
     builder.build().into()
 }
 
+/// 下载专用：连接 15 秒；连续 30 秒收不到任何数据视为卡死（超时）；整次下载最多 15 分钟。
+fn build_download_agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_connect(Some(Duration::from_secs(15)))
+        .timeout_per_read(Some(Duration::from_secs(30)))
+        .timeout_per_call(Some(Duration::from_secs(15 * 60)))
+        .user_agent("ReceiptSim-Updater")
+        .build()
+        .into()
+}
+
+fn describe_net_error(prefix: &str, e: ureq::Error) -> String {
+    let raw = e.to_string();
+    if raw.to_lowercase().contains("timeout") {
+        format!("{prefix}：网络超时（长时间没有收到数据），请检查网络，或改用浏览器下载")
+    } else {
+        format!("{prefix}：{raw}")
+    }
+}
+
 /// 拉取 GitHub Release 信息等文本内容。放在 Rust 侧请求，避开 WebView 的跨域限制，并带 20 秒超时。
 #[tauri::command]
 fn fetch_text(url: String) -> Result<String, String> {
@@ -29,7 +49,7 @@ fn fetch_text(url: String) -> Result<String, String> {
         .get(&url)
         .header("Accept", "application/vnd.github+json")
         .call()
-        .map_err(|e| format!("请求失败：{e}"))?;
+        .map_err(|e| describe_net_error("请求失败", e))?;
     if resp.status() != 200 {
         return Err(format!("服务器返回 HTTP {}", resp.status()));
     }
@@ -65,13 +85,13 @@ async fn download_apk(
     let expected = expected_sha256.trim().to_ascii_lowercase();
 
     tauri::async_runtime::spawn_blocking(move || -> Result<String, String> {
-        let agent = build_agent(None);
+        let agent = build_download_agent();
         // GitHub API 的资源地址需要 Accept: application/octet-stream 才会返回二进制并 302 到 CDN
         let mut resp = agent
             .get(&url)
             .header("Accept", "application/octet-stream")
             .call()
-            .map_err(|e| format!("下载失败：{e}"))?;
+            .map_err(|e| describe_net_error("下载失败", e))?;
         if resp.status() != 200 {
             return Err(format!("下载失败：HTTP {}", resp.status()));
         }
@@ -84,9 +104,13 @@ async fn download_apk(
         let mut last_emit: u64 = 0;
 
         loop {
-            let n = reader
-                .read(&mut buf)
-                .map_err(|e| format!("下载中断：{e}"))?;
+            let n = reader.read(&mut buf).map_err(|e| {
+                if e.to_string().to_lowercase().contains("timeout") {
+                    "下载中断：连续 30 秒没有收到数据，请检查网络后重试，或改用浏览器下载".to_string()
+                } else {
+                    format!("下载中断：{e}")
+                }
+            })?;
             if n == 0 {
                 break;
             }
