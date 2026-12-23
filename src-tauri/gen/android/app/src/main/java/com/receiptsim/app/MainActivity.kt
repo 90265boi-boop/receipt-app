@@ -1,12 +1,16 @@
 package com.receiptsim.app
 
 import android.app.Activity
+import android.content.ContentValues
 import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.Settings
+import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.SystemBarStyle
@@ -83,6 +87,36 @@ class InstallBridge(private val activity: Activity) {
           }
         activity.startActivity(intent)
       }
+      true
+    } catch (e: Exception) {
+      false
+    }
+  }
+
+  /**
+   * 把 PNG 直接写入系统相册：Pictures/小票机/文件名.png（Android 10+ 用 MediaStore，不需要存储权限，
+   * 相册里立刻可见）。返回 false 表示当前系统版本不支持（Android 9 及以下），由前端回退到文件保存。
+   * 注意：本方法由 WebView 的 JavaBridge 线程调用，ContentResolver 的 IO 不占用主线程。
+   */
+  @JavascriptInterface
+  fun saveImageToGallery(base64Png: String, displayName: String): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return false
+    return try {
+      val bytes = Base64.decode(base64Png, Base64.DEFAULT)
+      val safeName = if (displayName.endsWith(".png")) displayName else "$displayName.png"
+      val values =
+        ContentValues().apply {
+          put(MediaStore.Images.Media.DISPLAY_NAME, safeName)
+          put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+          put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/小票机")
+          put(MediaStore.Images.Media.IS_PENDING, 1)
+        }
+      val resolver = activity.contentResolver
+      val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+      resolver.openOutputStream(uri)?.use { it.write(bytes) } ?: return false
+      values.clear()
+      values.put(MediaStore.Images.Media.IS_PENDING, 0)
+      resolver.update(uri, values, null, null)
       true
     } catch (e: Exception) {
       false

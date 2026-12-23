@@ -132,6 +132,16 @@ Tauri 2 的 Android 返回键实际由内置 `AppPlugin` 处理：只有当 `web
 
 > 注意：v0.6.0 及更早版本自带的是旧更新逻辑（无超时、无授权引导、无浏览器兜底），在受限网络或未授权「安装未知应用」的手机上仍可能更新失败；这一次需要从 Releases 页面手动下载 APK 覆盖安装，之后的更新才走新逻辑。
 
+## 第十轮：数据落在手机里 + 图片直接进相册 + 保存提速（v0.7.0）
+
+| # | 反馈 | 处理 |
+| --- | --- | --- |
+| 30 | 数据（历史订单等）要保存在终端手机里 | 新增 `src/storage.ts`：当前小票与历史订单在原有 `localStorage` 之外，再写入应用私有目录的 `data/current.json`、`data/history.json`（Tauri fs 插件，权限仅 `$APPDATA/**` 的读写文本）；启动时以文件为准并回写缓存、文件不存在时把现有缓存迁移落盘；当前小票防抖 250ms 写入、历史订单 30ms 写入，切后台/关闭前 `flushStorage()` 立即落盘。应用更新、进程被回收后数据都在，卸载应用才会清除。 |
+| 31 | 照片要直接保存到相机相册 | `MainActivity` 的 `ReceiptAndroid.saveImageToGallery(base64Png, name)` 用 MediaStore 在 Android 10+ 直接写入系统相册 `Pictures/小票机/`（`IS_PENDING` 写入后置 0，无需存储权限），不再写到应用专属目录；Android 9 及以下回退旧方式。历史详情里的保存图片同样进相册。 |
+| 32 | 保存速度慢 | 导出直接复用预览页 / 历史详情里已经画好的 Canvas，不再重复排版渲染；PNG 只做一次 `toDataURL` 编码后交给原生桥接写相册（去掉了 Uint8Array 经 IPC 传文件、mkdir/exists 等多次调用）；PDF 复用同一份 PNG 数据，避免二次编码。 |
+
+验证：浏览器自测导出 PNG（73KB）/ PDF（48KB）/ 历史 PNG 正常，均复用预览画布。模拟器（v0.7.0，三键导航）实测：添加 Coffee ¥18.00 → 点「保存图片」→ Toast「已保存到相册 · Pictures/小票机/小票_拾光便利店_20261223-1141.png」，`/sdcard/Pictures/小票机/` 下立即出现 67KB 的 PNG（经 MediaStore 写入系统相册目录，相册可见）；新建一单归档后 `force-stop` 再打开，历史订单仍在（拾光便利店 / 1 件 / ¥18.00）。说明：发布包不可调试（非 debuggable），无法用 run-as 直接查看 `/data/user/0/com.receiptsim.app/files/data/*.json`，文件层通过编译期权限校验（`fs:allow-read-text-file` / `fs:allow-write-text-file` 限定 `$APPDATA/**`）、运行期日志无报错、以及重启后数据恢复三方面验证；`localStorage` 仍作为同步兜底，即使文件写入失败也不会丢数据。
+
 ## 仍然存在的差距（如实记录）
 
 - 商品面板没有做焦点陷阱（Tab 可以走到背景元素）；Esc 和点遮罩可关闭。

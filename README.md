@@ -6,7 +6,7 @@
 
 - 仓库：<https://github.com/90265boi-boop/receipt-app>
 - 下载：<https://github.com/90265boi-boop/receipt-app/releases/latest>（APK + `latest.json`）
-- 版本：v0.1.0（首个公开版本）→ v0.2.0（设置里可关闭小票条形码；首个通过应用内更新推送的版本）→ v0.2.1（返回键改由 Tauri `onBackButtonPress` 统一接管，多任务回来恢复上次页面）→ v0.3.0（开单页移除「单据信息」表单，小票「应收」改为「金额」）→ v0.4.0（移除「结算」块，只保留小票样式与金额统计；新增「历史订单」）→ v0.5.0（小票只留抬头 + 商品明细 + 金额，抬头可在开单页编辑）→ v0.6.0（商品行右侧新增删除按钮；首次打开不再带示例商品）→ v0.6.1（应用内更新：MB 进度、30 秒卡死超时、HyperOS「安装未知应用」授权引导、浏览器下载兜底）→ v0.6.2（与 v0.6.1 功能相同，用于验证 v0.6.1 → v0.6.2 的应用内升级链路）
+- 版本：v0.1.0（首个公开版本）→ v0.2.0（设置里可关闭小票条形码；首个通过应用内更新推送的版本）→ v0.2.1（返回键改由 Tauri `onBackButtonPress` 统一接管，多任务回来恢复上次页面）→ v0.3.0（开单页移除「单据信息」表单，小票「应收」改为「金额」）→ v0.4.0（移除「结算」块，只保留小票样式与金额统计；新增「历史订单」）→ v0.5.0（小票只留抬头 + 商品明细 + 金额，抬头可在开单页编辑）→ v0.6.0（商品行右侧新增删除按钮；首次打开不再带示例商品）→ v0.6.1（应用内更新：MB 进度、30 秒卡死超时、HyperOS「安装未知应用」授权引导、浏览器下载兜底）→ v0.6.2（与 v0.6.1 功能相同，用于验证 v0.6.1 → v0.6.2 的应用内升级链路）→ v0.7.0（数据落盘到手机应用目录；PNG 直接保存到系统相册 Pictures/小票机，保存更快）
 
 ## 功能
 
@@ -18,10 +18,10 @@
 - **金额统计**：自动按「数量 × 单价」汇总金额与件数，底部栏实时显示「合计 ¥xx · 共 n 件」
 - **小票预览**：Canvas 实时排版，票面只有：抬头 → 商品明细（品名 / 金额）→ 商品数量 → 加粗的「金额」行；不再有分店、地址、电话、单号、时间、收银员、底部寄语、条形码
 - **导出**：
-  - 保存 PNG 图片（宽 1152px，对应 80mm 约 366dpi），文件名「小票_抬头_时间.png」
-  - 导出 PDF（单页，页宽 80mm，页高随内容等比变化），文件名「小票_抬头_时间.pdf」
-- **历史订单**：顶栏历史按钮 → 列表（抬头、存档时间、件数、金额）→ 点开查看当时的小票，可再次保存图片 / 导出 PDF，也可删除；最多保留 100 条
-- **自动保存**：数据存在本地 `localStorage`，重新打开恢复上一单
+  - 保存 PNG 图片（宽 1152px，对应 80mm 约 366dpi），文件名「小票_抬头_时间.png」；Android 10+ **直接保存到系统相册** `Pictures/小票机/`，相册里立刻可见，并复用已画好的预览画布以加快保存
+  - 导出 PDF（单页，页宽 80mm，页高随内容等比变化），文件名「小票_抬头_时间.pdf」，Android 上保存在「下载/小票机」（应用专属下载目录）
+- **历史订单**：顶栏历史按钮 → 列表（抬头、存档时间、件数、金额）→ 点开查看当时的小票，可再次保存图片（进相册）/ 导出 PDF，也可删除；最多保留 100 条
+- **自动保存（数据存在手机本机）**：当前小票与历史订单同时写入 `localStorage` 和应用私有目录的文件 `data/current.json`、`data/history.json`；应用更新、切后台、被系统回收后再打开都会恢复，卸载应用才会清除
 - **新建一单**：当前小票（有商品时）自动存入历史订单，然后保留抬头、清空商品
 - **设置与更新**：右上角设置按钮 → 当前版本、检查更新、下载并调起系统安装；更新包含 SHA-256 校验
 
@@ -99,7 +99,7 @@ npx tauri android build --target aarch64 x86_64 --apk --ci
 - `build.gradle.kts`：在 `google()` / `mavenCentral()` 前加了阿里云 Maven 镜像；读取 `keystore.properties` 给 release 包签名
 - `gradle.properties`：追加 `android.overridePathCheck=true`，允许在含中文的工程路径下构建（AGP 默认会拒绝）
 - `AndroidManifest.xml`：竖屏锁定、`REQUEST_INSTALL_PACKAGES`（应用内更新安装 APK）、`adjustResize`
-- `MainActivity.kt`：强制浅色系统栏、注入 `ReceiptAndroid.installApk(path)` 桥接（更新安装用）
+- `MainActivity.kt`：强制浅色系统栏、注入 `ReceiptAndroid` 桥接（`saveImageToGallery` 保存 PNG 到系统相册、`installApk` / `canInstallPackages` / `openInstallPermissionSettings` / `openUrl` 用于应用内更新）
 - 主题 `themes.xml`（含 `values-night`）：始终使用 `Theme.Material3.Light` 并关闭 `forceDarkAllowed`，HyperOS / MIUI 深色模式下界面与图标对比度不会错乱
 
 ## 应用内更新
@@ -130,11 +130,15 @@ npx tauri android build --target aarch64 x86_64 --apk --ci
 
 ## 导出文件保存位置
 
-| 平台 | 行为 |
-| --- | --- |
-| 桌面（Windows / macOS / Linux） | 弹出系统「另存为」对话框 |
-| Android | 写入应用专属外部下载目录：`Android/data/com.receiptsim.app/files/Download/小票机/`，无需存储权限；成功后 Toast 提示路径 |
-| 浏览器（`npm run dev`） | 直接触发浏览器下载 |
+| 内容 | 平台 | 行为 |
+| --- | --- | --- |
+| PNG 图片 | Android 10+ | 通过 MediaStore 直接写入系统相册 `Pictures/小票机/`（无需存储权限，相册立即可见）；Toast 提示「已保存到相册」 |
+| PNG 图片 | Android 9 及以下 | 回退到应用专属下载目录 `Android/data/com.receiptsim.app/files/Download/小票机/` |
+| PDF | Android | 应用专属外部下载目录：`Android/data/com.receiptsim.app/files/Download/小票机/`，无需存储权限 |
+| PNG / PDF | 桌面（Windows / macOS / Linux） | 弹出系统「另存为」对话框 |
+| PNG / PDF | 浏览器（`npm run dev`） | 直接触发浏览器下载 |
+
+应用数据文件位置（Android）：`/data/user/0/com.receiptsim.app/files/data/current.json` 与 `history.json`（应用私有目录，随应用卸载删除）。
 
 ## 界面与审核
 
@@ -145,6 +149,6 @@ npx tauri android build --target aarch64 x86_64 --apk --ci
 ## 已知限制
 
 - PDF 内嵌的是高分辨率 PNG（图片型 PDF），文字不可选中；好处是中文在任何阅读器里都不会缺字
-- Android 上 `adb` 或第三方文件管理器才能方便地看到应用专属目录里的导出文件，未接入系统分享面板
+- Android 上 PDF 仍写入应用专属下载目录（`Android/data/...`），文件管理器不易直接看到，未接入系统分享面板；PNG 已直接进系统相册
 - 应用内更新仅支持 Android 与桌面构建；桌面版尚未发布，`latest.json` 里的 `platforms` 字段暂为空
 - GitHub Actions 自动发布工作流 `.github/workflows/release.yml` 尚未在 Actions 上实际跑过（本机验证的是手动构建 + `gh release create` 流程）

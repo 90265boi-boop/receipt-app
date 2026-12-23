@@ -122,15 +122,24 @@ function sanitizeData(saved: Partial<ReceiptData> | undefined | null, fallback: 
   };
 }
 
+/** 解析一段 JSON 文本为当前小票；文本为空或不是合法对象时返回 null */
+export function parseData(raw: string | null | undefined): ReceiptData | null {
+  if (!raw) return null;
+  try {
+    const obj = JSON.parse(raw) as Partial<ReceiptData> | null;
+    if (!obj || typeof obj !== "object" || Array.isArray(obj)) return null;
+    return sanitizeData(obj, defaultData());
+  } catch {
+    return null;
+  }
+}
+
 /** 读取本地保存的当前小票，字段缺失或类型不对时回退到默认值 */
 export function loadData(): ReceiptData {
-  const base = defaultData();
   try {
-    const raw = localStorage.getItem(STORAGE_KEY);
-    if (!raw) return base;
-    return sanitizeData(JSON.parse(raw) as Partial<ReceiptData>, base);
+    return parseData(localStorage.getItem(STORAGE_KEY)) ?? defaultData();
   } catch {
-    return base;
+    return defaultData();
   }
 }
 
@@ -142,13 +151,12 @@ export function saveData(d: ReceiptData): void {
   }
 }
 
-/** 读取历史订单（最新在前）；数据损坏的条目会被丢弃 */
-export function loadHistory(): HistoryOrder[] {
+/** 解析一段 JSON 文本为历史订单列表；文本为空或不是数组时返回 null，损坏的条目会被丢弃 */
+export function parseHistory(raw: string | null | undefined): HistoryOrder[] | null {
+  if (!raw) return null;
   try {
-    const raw = localStorage.getItem(HISTORY_KEY);
-    if (!raw) return [];
     const arr = JSON.parse(raw) as unknown;
-    if (!Array.isArray(arr)) return [];
+    if (!Array.isArray(arr)) return null;
     const base = defaultData();
     const list: HistoryOrder[] = [];
     for (const entry of arr) {
@@ -162,6 +170,15 @@ export function loadHistory(): HistoryOrder[] {
       });
     }
     return list.slice(0, HISTORY_LIMIT);
+  } catch {
+    return null;
+  }
+}
+
+/** 读取历史订单（最新在前） */
+export function loadHistory(): HistoryOrder[] {
+  try {
+    return parseHistory(localStorage.getItem(HISTORY_KEY)) ?? [];
   } catch {
     return [];
   }

@@ -15,8 +15,6 @@ import {
   parseNum,
   pushHistory,
   round2,
-  saveData,
-  saveHistory,
   stampOf,
   trimQty,
   uid,
@@ -27,6 +25,7 @@ import {
 } from "./model";
 import { buildReceiptPdf, canvasToPngBytes, renderReceipt } from "./receipt";
 import { saveReceiptFile } from "./export";
+import { flushStorage, loadFromDisk, persistCurrent, persistHistory } from "./storage";
 
 const $ = <T extends HTMLElement>(sel: string): T => {
   const el = document.querySelector<T>(sel);
@@ -213,7 +212,8 @@ function render(): void {
   els.barTotal.textContent = yuan(t.total);
   els.barSub.textContent = `共 ${trimQty(t.count)} 件`;
   if (previewVisible()) renderPreview();
-  saveData(data);
+  // 数据持久化到本机：localStorage + 应用数据目录 data/current.json
+  persistCurrent(data);
 }
 
 /* ---------- 历史订单 ---------- */
@@ -473,7 +473,7 @@ els.btnNew.addEventListener("click", () => {
   let archived = false;
   if (data.items.length > 0) {
     orders = pushHistory(orders, data);
-    saveHistory(orders);
+    persistHistory(orders);
     archived = true;
   }
   data = freshOrder(data);
@@ -521,7 +521,7 @@ els.btnHistoryDelete.addEventListener("click", () => {
   const order = currentHistoryOrder();
   if (!order) return;
   orders = orders.filter((h) => h.id !== order.id);
-  saveHistory(orders);
+  persistHistory(orders);
   viewingHistoryId = null;
   navBack(); // 回到历史列表（applyNav 会重新渲染列表）
   showToast("已删除该历史订单");
@@ -669,10 +669,18 @@ function setBusy(next: boolean): void {
 }
 
 /**
- * source 默认导出当前正在编辑的小票；历史详情里传入那条历史订单的快照。
- * savedAt 用于文件名里的时间戳（历史订单用存档时间，当前小票用导出时刻）。
+ * 导出一张小票。
+ * - source：要导出的数据（默认当前小票；历史详情传那条历史订单的快照）
+ * - savedAt：文件名时间戳（历史订单用存档时间，当前小票用导出时刻）
+ * - preRendered：已经画好的 Canvas（预览页/历史详情页里的画布），复用它可以省掉重复排版
+ * Android 上的 PNG 直接经原生桥接写入系统相册（Pictures/小票机），不再绕文件目录，速度更快。
  */
-async function exportReceipt(kind: "png" | "pdf", source: ReceiptData = data, savedAt?: string): Promise<void> {
+async function exportReceipt(
+  kind: "png" | "pdf",
+  source: ReceiptData = data,
+  savedAt?: string,
+  preRendered?: HTMLCanvasElement,
+): Promise<void> {
   if (busy) return;
   if (source.items.length === 0) {
     showToast("还没有商品，先添加商品再导出");
@@ -680,11 +688,26 @@ async function exportReceipt(kind: "png" | "pdf", source: ReceiptData = data, sa
   }
   setBusy(true);
   try {
-    const rendered = renderReceipt(source);
-    const bytes = kind === "png" ? await canvasToPngBytes(rendered.canvas) : await buildReceiptPdf(rendered.canvas);
+    const canvas =
+      preRendered && preRendered.width > 0 && preRendered.height > 0 ? preRendered : renderReceipt(source).canvas;
     const fileBase = sanitizeFileName(source.storeName) || "小票";
     const when = savedAt ? new Date(savedAt) : new Date();
     const fileName = `小票_${fileBase}_${stampOf(when)}.${kind}`;
+
+    // Android：PNG 直接保存到系统相册
+    const bridge = androidBridge();
+    if (kind === "png" && bridge && typeof bridge.saveImageToGallery === "function") {
+      const dataUrl = canvas.toDataURL("image/png");
+      const ok = bridge.saveImageToGallery(dataUrl.slice(dataUrl.indexOf(",") + 1), fileName);
+      if (!ok) throw new Error("写入相册失败");
+      showToast(`已保存到相册 · Pictures/小票机/${fileName}`, 3200);
+      return;
+    }
+
+    const bytes =
+      kind === "png"
+        ? await canvasToPngBytes(canvas)
+        : await buildReceiptPdf(canvas, canvas.toDataURL("image/png"));
     const res = await saveReceiptFile(fileName, bytes, kind);
     if (!res) return; // 用户取消保存
     if (res.kind === "browser") {
@@ -703,15 +726,19 @@ async function exportReceipt(kind: "png" | "pdf", source: ReceiptData = data, sa
   }
 }
 
-for (const btn of els.pngBtns) btn.addEventListener("click", () => void exportReceipt("png"));
-for (const btn of els.pdfBtns) btn.addEventListener("click", () => void exportReceipt("pdf"));
+for (const btn of els.pngBtns) {
+  btn.addEventListener("click", () => void exportReceipt("png", data, undefined, els.receiptCanvas));
+}
+for (const btn of els.pdfBtns) {
+  btn.addEventListener("click", () => void exportReceipt("pdf", data, undefined, els.receiptCanvas));
+}
 els.btnHistoryPng.addEventListener("click", () => {
   const order = currentHistoryOrder();
-  if (order) void exportReceipt("png", order.data, order.savedAt);
+  if (order) void exportReceipt("png", order.data, order.savedAt, els.historyCanvas);
 });
 els.btnHistoryPdf.addEventListener("click", () => {
   const order = currentHistoryOrder();
-  if (order) void exportReceipt("pdf", order.data, order.savedAt);
+  if (order) void exportReceipt("pdf", order.data, order.savedAt, els.historyCanvas);
 });
 
 /* ---------- 设置与更新 ---------- */
@@ -759,6 +786,8 @@ interface ReceiptAndroidBridge {
   canInstallPackages?(): boolean;
   openInstallPermissionSettings?(): boolean;
   openUrl?(url: string): boolean;
+  /** 把 PNG（base64）直接写入系统相册 Pictures/小票机 */
+  saveImageToGallery?(base64Png: string, displayName: string): boolean;
 }
 
 let pendingUpdate: Update | null = null;
@@ -1195,3 +1224,30 @@ try {
 } catch {
   /* 存储不可用时忽略 */
 }
+
+// 本机数据文件（应用数据目录 data/current.json、data/history.json）：
+// 文件存在就以文件为准（并同步回 localStorage），不存在就把当前数据落盘（从 localStorage 迁移）
+void (async () => {
+  if (!isTauri()) return;
+  try {
+    const snap = await loadFromDisk();
+    if (snap.current || snap.history) {
+      if (snap.current) data = snap.current;
+      if (snap.history) orders = snap.history;
+      render();
+      if (navState.sheet === "history") renderHistoryList();
+    }
+    persistCurrent(data);
+    persistHistory(orders);
+  } catch (err) {
+    console.warn("读取本机数据文件失败，继续使用本地缓存", err);
+  }
+})();
+
+// 切到后台或关闭页面前，把还没写入文件的数据立刻落盘
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "hidden") void flushStorage();
+});
+window.addEventListener("pagehide", () => {
+  void flushStorage();
+});

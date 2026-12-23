@@ -185,8 +185,8 @@ export async function canvasToPngBytes(canvas: HTMLCanvasElement): Promise<Uint8
   return new Uint8Array(await blob.arrayBuffer());
 }
 
-/** 生成单页 PDF：页面宽 80mm，高度随小票内容等比变化 */
-export async function buildReceiptPdf(canvas: HTMLCanvasElement): Promise<Uint8Array> {
+/** 生成单页 PDF：页面宽 80mm，高度随小票内容等比变化；pngDataUrl 可复用已经编码好的 PNG，避免重复编码 */
+export async function buildReceiptPdf(canvas: HTMLCanvasElement, pngDataUrl?: string): Promise<Uint8Array> {
   const { jsPDF } = await import("jspdf");
   const pageW = 80;
   const pageH = Math.round(((pageW * canvas.height) / canvas.width) * 100) / 100;
@@ -197,7 +197,7 @@ export async function buildReceiptPdf(canvas: HTMLCanvasElement): Promise<Uint8A
     compress: true,
   });
   pdf.setProperties({ title: "模拟小票", creator: "小票机" });
-  pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, pageW, pageH, undefined, "FAST");
+  pdf.addImage(pngDataUrl ?? canvas.toDataURL("image/png"), "PNG", 0, 0, pageW, pageH, undefined, "FAST");
   const buf = pdf.output("arraybuffer");
   return new Uint8Array(buf);
 }
