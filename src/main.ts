@@ -1214,6 +1214,22 @@ window.addEventListener("resize", syncKeyboardInset);
 
 /* ---------- 启动 ---------- */
 
+/** 小票画布用到的字体：先触发加载，加载完成后重画，避免首帧用回退字体 */
+async function ensureCanvasFonts(): Promise<void> {
+  const sample = "小票机合计商品数量金额0123456789¥";
+  try {
+    await Promise.all([
+      document.fonts.load('400 24px "IBM Plex Sans"', sample),
+      document.fonts.load('600 24px "IBM Plex Sans"', sample),
+      document.fonts.load('400 24px "IBM Plex Sans SC"', sample),
+      document.fonts.load('600 24px "IBM Plex Sans SC"', sample),
+      document.fonts.ready,
+    ]);
+  } catch {
+    /* 字体加载失败时继续使用系统回退字体 */
+  }
+}
+
 history.replaceState(NAV_BASE, "");
 applyNav(NAV_BASE);
 syncKeyboardInset();
@@ -1221,6 +1237,10 @@ resetUpdateBox();
 void refreshVersionLabel();
 void setupAndroidBackHandler();
 render();
+void ensureCanvasFonts().then(() => {
+  if (previewVisible()) renderPreview();
+  if (navState.sheet === "historyOrder") renderHistoryDetail();
+});
 
 // 回到上次停留的页面（例如在「小票预览」时按了主页键，系统回收进程后再从多任务切回来）
 try {

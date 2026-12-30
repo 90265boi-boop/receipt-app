@@ -8,8 +8,9 @@ const PAD = 36;
 
 const INK = "#141414";
 const MUTED = "#4d4d4d";
+/** Carbon 字体：拉丁字符用 IBM Plex Sans，中文用随应用打包的 IBM Plex Sans SC */
 const FONT =
-  '"Consolas", "Roboto Mono", "Droid Sans Mono", "Liberation Mono", "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", "Noto Sans SC", monospace';
+  '"IBM Plex Sans", "IBM Plex Sans SC", "Helvetica Neue", Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
 
 /** 按字符宽度折行（中文逐字折，英文尽量按词，超长词再按字符折） */
 function wrapLines(ctx: CanvasRenderingContext2D, text: string, maxWidth: number): string[] {
