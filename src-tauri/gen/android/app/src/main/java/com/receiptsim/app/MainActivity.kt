@@ -1,8 +1,13 @@
 package com.receiptsim.app
 
+import android.Manifest
 import android.app.Activity
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
@@ -15,6 +20,8 @@ import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import java.io.File
 
@@ -120,6 +127,90 @@ class InstallBridge(private val activity: Activity) {
       true
     } catch (e: Exception) {
       false
+    }
+  }
+
+  /** 开始后台下载保活：显示进度通知并持有唤醒锁，切后台 / 锁屏时继续下载 */
+  @JavascriptInterface
+  fun startBackgroundDownload(version: String) {
+    activity.runOnUiThread {
+      try {
+        if (
+          Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(activity, Manifest.permission.POST_NOTIFICATIONS) !=
+              PackageManager.PERMISSION_GRANTED
+        ) {
+          activity.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 9001)
+        }
+        val intent =
+          Intent(activity, UpdateDownloadService::class.java).putExtra("version", version)
+        ContextCompat.startForegroundService(activity, intent)
+      } catch (_: Exception) {
+        /* 服务启动失败不影响前台下载 */
+      }
+    }
+  }
+
+  /** 更新后台通知里的下载进度文字（由前端进度事件调用） */
+  @JavascriptInterface
+  fun updateBackgroundProgress(pct: Int, text: String) {
+    activity.runOnUiThread { UpdateDownloadService.instance?.updateProgress(pct, text) }
+  }
+
+  /** 停止后台下载保活服务并移除进度通知 */
+  @JavascriptInterface
+  fun stopBackgroundDownload() {
+    try {
+      activity.stopService(Intent(activity, UpdateDownloadService::class.java))
+      val nm = activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      nm.cancel(UpdateDownloadService.NOTIF_ID)
+    } catch (_: Exception) {
+      /* 忽略 */
+    }
+  }
+
+  /** 后台下载完成：显示可点击的完成通知，点击返回应用继续安装 */
+  @JavascriptInterface
+  fun notifyUpdateReady(version: String) {
+    activity.runOnUiThread {
+      try {
+        UpdateDownloadService.ensureChannel(activity)
+        val nm = activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(UpdateDownloadService.NOTIF_ID)
+        val openIntent =
+          Intent(activity, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+          }
+        val pending =
+          PendingIntent.getActivity(
+            activity,
+            1,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+          )
+        val notif =
+          NotificationCompat.Builder(activity, UpdateDownloadService.CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle("小票机 v$version 已下载")
+            .setContentText("点击返回应用完成安装")
+            .setContentIntent(pending)
+            .setAutoCancel(true)
+            .build()
+        nm.notify(UpdateDownloadService.READY_NOTIF_ID, notif)
+      } catch (_: Exception) {
+        /* 忽略 */
+      }
+    }
+  }
+
+  /** 清除「更新已下载」通知 */
+  @JavascriptInterface
+  fun clearUpdateReadyNotification() {
+    try {
+      val nm = activity.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+      nm.cancel(UpdateDownloadService.READY_NOTIF_ID)
+    } catch (_: Exception) {
+      /* 忽略 */
     }
   }
 

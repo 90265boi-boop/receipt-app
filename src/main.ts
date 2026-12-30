@@ -794,10 +794,19 @@ interface ReceiptAndroidBridge {
   openUrl?(url: string): boolean;
   /** 把 PNG（base64）直接写入系统相册 Pictures/小票机 */
   saveImageToGallery?(base64Png: string, displayName: string): boolean;
+  /** 后台下载保活：显示进度通知 + 唤醒锁，切后台 / 锁屏继续下载 */
+  startBackgroundDownload?(version: string): void;
+  updateBackgroundProgress?(pct: number, text: string): void;
+  stopBackgroundDownload?(): void;
+  notifyUpdateReady?(version: string): void;
+  clearUpdateReadyNotification?(): void;
 }
 
 let pendingUpdate: Update | null = null;
 let pendingAndroid: AndroidUpdateInfo | null = null;
+/** 后台下载完成但应用不在前台时暂存的安装包路径，回到前台后自动调起安装 */
+let pendingInstallPath: string | null = null;
+let pendingInstallVersion = "";
 /** 当前「用浏览器打开」按钮要打开的地址；为空则隐藏按钮 */
 let browserFallbackUrl: string | null = null;
 let currentVersion = "";
@@ -950,6 +959,9 @@ async function handleCheckUpdate(): Promise<void> {
   updateChecking = true;
   pendingUpdate = null;
   pendingAndroid = null;
+  pendingInstallPath = null;
+  androidBridge()?.stopBackgroundDownload?.();
+  androidBridge()?.clearUpdateReadyNotification?.();
   els.btnCheckUpdate.disabled = true;
   els.btnCheckUpdate.textContent = "检查中…";
   els.btnInstallUpdate.hidden = true;
@@ -999,6 +1011,27 @@ async function handleCheckUpdate(): Promise<void> {
 
 const mb = (bytes: number): string => (bytes / 1048576).toFixed(1);
 
+/** 调起 Android 系统安装器并更新界面状态；返回是否成功调起 */
+function launchAndroidInstaller(path: string, version: string): boolean {
+  const bridge = androidBridge();
+  if (!bridge || typeof bridge.installApk !== "function") return false;
+  if (!bridge.installApk(path)) return false;
+  pendingAndroid = null;
+  pendingInstallPath = null;
+  pendingInstallVersion = "";
+  updateInstalling = false;
+  hideProgress();
+  els.btnInstallUpdate.hidden = true;
+  els.btnInstallUpdate.disabled = false;
+  els.btnCheckUpdate.disabled = false;
+  setBrowserFallback(null);
+  setUpdateStatus(
+    `v${version} 安装包已下载并通过校验，请在系统安装界面点「继续安装」→「安装」完成更新`,
+    "ok",
+  );
+  return true;
+}
+
 /** Android：下载带进度与 SHA-256 校验的 APK，再调起系统安装界面 */
 async function installAndroidUpdate(info: AndroidUpdateInfo): Promise<void> {
   if (updateInstalling) return;
@@ -1018,6 +1051,8 @@ async function installAndroidUpdate(info: AndroidUpdateInfo): Promise<void> {
   els.updateProgress.hidden = false;
   els.updateProgress.setAttribute("aria-valuenow", "0");
   els.updateBar.style.width = "0%";
+  // 启动前台保活服务：切到后台或锁屏时继续下载，并在通知栏显示进度
+  bridge?.startBackgroundDownload?.(info.version);
 
   let total = info.size ?? 0;
   let unlisten: (() => void) | null = null;
@@ -1037,6 +1072,12 @@ async function installAndroidUpdate(info: AndroidUpdateInfo): Promise<void> {
       els.updateProgress.setAttribute("aria-valuenow", String(pct));
       els.btnInstallUpdate.textContent = total > 0 ? `正在下载 ${pct}%` : "正在下载…";
       paintProgressText(downloaded);
+      bridge?.updateBackgroundProgress?.(
+        pct,
+        total > 0
+          ? `正在下载 ${mb(downloaded)} MB / ${mb(total)} MB`
+          : `已下载 ${mb(downloaded)} MB`,
+      );
     });
 
     const fileName = `ReceiptSim_${info.version.replace(/[^\w.-]/g, "_")}.apk`;
@@ -1045,25 +1086,37 @@ async function installAndroidUpdate(info: AndroidUpdateInfo): Promise<void> {
       fileName,
       expectedSha256: info.sha256,
     });
+    bridge?.stopBackgroundDownload?.();
     els.updateBar.style.width = "100%";
     els.updateProgress.setAttribute("aria-valuenow", "100");
     els.updateProgressText.textContent = "下载完成，正在校验安装包…";
     els.btnInstallUpdate.textContent = "正在调起安装…";
 
-    const launched = bridge && typeof bridge.installApk === "function" ? bridge.installApk(path) : false;
-    if (!launched) throw new Error("无法调起系统安装界面");
+    // 后台下载完成时先停在通知栏，等用户回到应用再调起安装器（避免后台启动 Activity 被系统限制）
+    if (document.visibilityState !== "visible") {
+      pendingInstallPath = path;
+      pendingInstallVersion = info.version;
+      bridge?.notifyUpdateReady?.(info.version);
+      pendingAndroid = null;
+      updateInstalling = false;
+      hideProgress();
+      els.btnInstallUpdate.hidden = true;
+      els.btnInstallUpdate.disabled = false;
+      els.btnCheckUpdate.disabled = false;
+      setBrowserFallback(null);
+      setUpdateStatus(`v${info.version} 已下载完成，返回应用后会自动继续安装`, "ok");
+      return;
+    }
 
-    pendingAndroid = null;
-    updateInstalling = false;
-    hideProgress();
-    els.btnInstallUpdate.hidden = true;
-    els.btnCheckUpdate.disabled = false;
-    setBrowserFallback(null);
-    setUpdateStatus("安装包已下载并通过校验，请在系统安装界面点「继续安装」→「安装」完成更新", "ok");
+    bridge?.clearUpdateReadyNotification?.();
+    if (!launchAndroidInstaller(path, info.version)) throw new Error("无法调起系统安装界面");
   } catch (err) {
     console.error(err);
+    bridge?.stopBackgroundDownload?.();
     updateInstalling = false;
     pendingAndroid = null;
+    pendingInstallPath = null;
+    pendingInstallVersion = "";
     hideProgress();
     els.btnInstallUpdate.textContent = "重新检查更新";
     els.btnInstallUpdate.hidden = false;
@@ -1270,9 +1323,26 @@ void (async () => {
   }
 })();
 
-// 切到后台或关闭页面前，把还没写入文件的数据立刻落盘
+// 切到后台或关闭页面前，把还没写入文件的数据立刻落盘；
+// 后台下载完成的情况下，回到前台后自动继续调起系统安装界面
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "hidden") void flushStorage();
+  if (document.visibilityState === "hidden") {
+    void flushStorage();
+    return;
+  }
+  if (!pendingInstallPath) return;
+  const path = pendingInstallPath;
+  const version = pendingInstallVersion;
+  androidBridge()?.clearUpdateReadyNotification?.();
+  if (!launchAndroidInstaller(path, version)) {
+    pendingInstallPath = null;
+    pendingInstallVersion = "";
+    setBrowserFallback(RELEASES_PAGE_URL);
+    setUpdateStatus("安装包已下载，请重新点击检查更新后再安装", "err");
+    els.btnInstallUpdate.hidden = false;
+    els.btnInstallUpdate.textContent = "重新检查更新";
+    els.btnInstallUpdate.disabled = false;
+  }
 });
 window.addEventListener("pagehide", () => {
   void flushStorage();
